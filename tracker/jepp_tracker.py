@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-JeppViewer Tracker — invia la posizione di MSFS al tuo account JeppViewer Cloud.
+JeppViewer Tracker - invia la posizione di MSFS al tuo account JeppViewer Cloud.
 
 Come funziona
-─────────────
+-------------
 1. La prima volta fai il login con l'account JeppViewer (email + password):
    il programma crea un token del tracker e lo salva in
-   %APPDATA%\\JeppViewer\\tracker.json — non dovrai più reinserirlo.
+   %APPDATA%\\JeppViewer\\tracker.json - non dovrai più reinserirlo.
 2. Ogni 2 secondi legge da MSFS (SimConnect) posizione, quota, velocità,
    rotta e stato e la manda al server (internet, non serve la stessa Wi-Fi).
 3. Se associ lo username SimBrief, il piano di volo (partenza/arrivo,
@@ -15,7 +15,7 @@ Come funziona
    al volo: nell'app e sul sito compaiono le chart giuste.
 
 Uso
-───
+---
   tracker Fede.exe                 avvio normale
   tracker Fede.exe --setup         riconfigura account/server
   tracker Fede.exe --simulate      prova senza MSFS (posizione finta)
@@ -40,7 +40,7 @@ INTERVAL = 2.0
 PLAN_REFRESH = 600  # secondi
 
 
-# ─────────────────────────────── configurazione ──────────────────────────────
+# ------------------------------- configurazione ------------------------------
 
 def load_config():
     if CONFIG_FILE.exists():
@@ -86,7 +86,7 @@ def api(server, path, payload=None, token=None, method=None):
 def setup(cfg):
     print()
     print("=" * 64)
-    print("  JeppViewer Tracker — configurazione")
+    print("  JeppViewer Tracker - configurazione")
     print("=" * 64)
     server = ask("Server JeppViewer", cfg.get("server") or DEFAULT_SERVER)
     print()
@@ -106,7 +106,7 @@ def setup(cfg):
     return cfg
 
 
-# ───────────────────────────────── SimBrief ──────────────────────────────────
+# --------------------------------- SimBrief ----------------------------------
 
 def fetch_plan(username):
     if not username:
@@ -141,7 +141,7 @@ def fetch_plan(username):
         return None
 
 
-# ────────────────────────────────── MSFS ─────────────────────────────────────
+# ---------------------------------- MSFS -------------------------------------
 
 class SimReader:
     """Legge i dati da MSFS via SimConnect (pysimconnect)."""
@@ -206,7 +206,7 @@ class Simulator:
         }
 
 
-# ─────────────────────────────────── main ────────────────────────────────────
+# ----------------------------------- main ------------------------------------
 
 def main():
     try:
@@ -263,7 +263,7 @@ def main():
                         reader = SimReader()
                         print("  MSFS collegato (SimConnect)")
                     except Exception as e:
-                        print(f"  [..] MSFS non collegato ({e}) — riprovo tra 5 s")
+                        print(f"  [..] MSFS non collegato ({e}) - riprovo tra 5 s")
                         time.sleep(5)
                         continue
 
@@ -299,7 +299,7 @@ def main():
             return 0
         except Exception as e:
             reader = None if isinstance(e, ConnectionError) else reader
-            print(f"  [!] {e} — riprovo")
+            print(f"  [!] {e} - riprovo")
         time.sleep(INTERVAL if not sim_mode else 1.0)
 
 
