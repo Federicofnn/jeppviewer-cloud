@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#05080f" />
+<meta name="description" content="JeppViewer — mappa live MSFS, traffico VATSIM, meteo METAR/TAF e radar, piano SimBrief e chart Jeppesen in un unico posto." />
+<title>JeppViewer · Live Map</title>
+<link rel="stylesheet" href="vendor/maplibre-gl.css" />
+<link rel="stylesheet" href="styles.css?v=2026.12.04.4" />
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand" id="brand">
+      <span class="bm">✈</span>
+      <span class="bt">Jepp<em>Viewer</em></span>
+      <span class="bt-sub">Live Map</span>
+    </div>
+    <div class="omni">
+      <span class="omni-ico">⌕</span>
+      <input id="omni" placeholder="Aeroporto, città o callsign…" autocomplete="off" spellcheck="false" />
+      <div class="omni-out hidden" id="omni-out"></div>
+    </div>
+    <div class="tb-right">
+      <span class="chip" id="chip-net">—</span>
+      <button class="btn-auth" id="btn-auth" data-login>Accedi</button>
+      <button class="avatar hidden" id="btn-user" data-tab="setup" title="Account">?</button>
+    </div>
+  </header>
+
+  <aside class="panel" id="panel"></aside>
+
+  <main class="mapwrap">
+    <div id="map"></div>
+    <div class="map-ui">
+      <div class="layers" id="layers">
+        <div class="lh">Mappa</div>
+        <div class="bases" id="bases"></div>
+        <div class="lh">Livelli</div>
+        <div class="toggles" id="toggles"></div>
+        <div class="radar-bar hidden" id="radar-bar">
+          <button id="radar-play" title="Play / pausa">❚❚</button>
+          <span id="radar-time">—</span>
+        </div>
+      </div>
+      <div class="zoomer">
+        <button data-zoom="in" aria-label="Zoom avanti">+</button>
+        <button data-zoom="out" aria-label="Zoom indietro">−</button>
+      </div>
+    </div>
+    <div class="hud hidden" id="hud"></div>
+    <div class="detail hidden" id="detail"></div>
+    <div class="apt-card hidden" id="apt-card"></div>
+  </main>
+</div>
+
+<div class="viewer hidden" id="viewer">
+  <div class="viewer-h">
+    <div id="viewer-t">Chart</div>
+    <a id="viewer-open" href="#" target="_blank" rel="noopener">Apri ↗</a>
+    <button id="viewer-x" data-close-viewer aria-label="Chiudi">✕</button>
+  </div>
+  <iframe id="viewer-f" title="Chart"></iframe>
+</div>
+
+<div class="auth hidden" id="auth"></div>
+<div class="toast hidden" id="toast"></div>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="app.js?v=2026.12.04.4"></script>
+</body>
+</html>
