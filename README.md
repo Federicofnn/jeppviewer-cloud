@@ -113,7 +113,20 @@ python tracker/jepp_tracker.py --simulate # prova senza MSFS
 ```
 
 Configurazione salvata in `%APPDATA%\JeppViewer\tracker.json`.
-Build dell'eseguibile: `pyinstaller --onefile --console --name "tracker Fede" ...`.
+Il file `tracker/simconnect/SimConnect.dll` (versione nuova, MSFS 2020/2024) viene incluso
+nell'eseguibile: non serve installare SDK, FSUIPC o altro.
+
+Build dell'eseguibile (dalla radice del progetto):
+
+```bash
+python -m PyInstaller --noconfirm --onefile --console --name "tracker Fede" \
+  --collect-all SimConnect \
+  --add-data "tracker/simconnect/SimConnect.dll;SimConnectDll" \
+  --paths tracker tracker/jepp_tracker.py
+```
+
+Diagnostica: `tracker Fede.exe --diag` mostra se il simulatore è avviato, quali
+`SimConnect.dll` trova e perché la connessione non riesce.
 
 ## App Android
 

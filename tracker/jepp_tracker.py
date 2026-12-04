@@ -19,13 +19,16 @@ Uso
   tracker Fede.exe                 avvio normale
   tracker Fede.exe --setup         riconfigura account/server
   tracker Fede.exe --simulate      prova senza MSFS (posizione finta)
+  tracker Fede.exe --diag          diagnostica SimConnect
   tracker Fede.exe --server URL    cambia server
 """
 import argparse
 import json
 import math
 import os
+import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -143,8 +146,79 @@ def fetch_plan(username):
 
 # ---------------------------------- MSFS -------------------------------------
 
+MSFS_PROCESSES = ("flightsimulator2024.exe", "flightsimulator.exe")
+CREATE_NO_WINDOW = 0x08000000
+
+
+def msfs_running():
+    """True/False se il simulatore è avviato, None se non riesco a saperlo."""
+    try:
+        out = subprocess.run(
+            ["tasklist", "/fo", "csv", "/nh"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        low = (out.stdout or "").lower()
+        return any(name in low for name in MSFS_PROCESSES)
+    except Exception:
+        return None
+
+
+def simconnect_dlls():
+    """Le SimConnect.dll da provare, dalla più adatta (MSFS 2024) alla meno."""
+    frozen = getattr(sys, "frozen", False)
+    here = Path(sys.executable).resolve().parent if frozen else Path(__file__).resolve().parent
+    paths = []
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:  # DLL inclusa dentro l'eseguibile
+        paths += [Path(bundle) / "SimConnectDll" / "SimConnect.dll",
+                  Path(bundle) / "SimConnect" / "SimConnect.dll"]
+    paths += [
+        here / "SimConnect.dll",
+        here / "SimConnect" / "SimConnect.dll",
+        here / "simconnect" / "SimConnect.dll",
+        Path.cwd() / "SimConnect.dll",
+        Path(r"C:\MSFS 2024 SDK\SimConnect\SimConnect.dll"),
+        Path(r"C:\MSFS 2020 SDK\SimConnect\SimConnect.dll"),
+        Path(r"C:\Program Files\Microsoft Flight Simulator 2024 SDK\SimConnect\SimConnect.dll"),
+        Path(r"C:\Program Files (x86)\Microsoft Games\Microsoft Flight Simulator X\SDK\Core Utilities Kit\SimConnect SDK\lib\SimConnect.dll"),
+    ]
+    try:  # ultima spiaggia: la DLL del pacchetto pysimconnect
+        import SimConnect as _pkg
+
+        paths.append(Path(_pkg.__file__).with_name("SimConnect.dll"))
+    except Exception:
+        pass
+
+    out, seen = [], set()
+    for p in paths:
+        try:
+            if p.is_file():
+                key = str(p).lower()
+                if key not in seen:
+                    seen.add(key)
+                    out.append(p)
+        except OSError:
+            continue
+    return out
+
+
+def _hr_text(hr):
+    if hr == 0:
+        return "SimConnect ha aperto la connessione ma il simulatore non ha risposto"
+    if isinstance(hr, int):
+        return "SimConnect_Open ha restituito 0x%08X (MSFS non avviato o ancora in caricamento)" % (hr & 0xFFFFFFFF)
+    return "SimConnect non ha risposto (MSFS non avviato o ancora in caricamento)"
+
+
 class SimReader:
-    """Legge i dati da MSFS via SimConnect (pysimconnect)."""
+    """Legge i dati da MSFS via SimConnect, scegliendo automaticamente la DLL.
+
+    Con MSFS 2024 serve la SimConnect.dll nuova (quella inclusa nell'eseguibile):
+    la DLL vecchia di FSX non riesce a collegarsi.
+    """
 
     VARS = {
         "lat": "PLANE_LATITUDE",
@@ -158,12 +232,69 @@ class SimReader:
         "title": "TITLE",
     }
 
-    def __init__(self):
+    errors = []
+
+    def __init__(self, preferred=None):
         from SimConnect import SimConnect, AircraftRequests  # import locale
 
-        self.sm = SimConnect()
-        self.aq = AircraftRequests(self.sm, _time=200)
-        self._last_ok = time.time()
+        candidates = simconnect_dlls()
+        if preferred:
+            pref = Path(preferred)
+            candidates = [c for c in candidates if str(c).lower() != str(pref).lower()]
+            candidates.insert(0, pref)
+        SimReader.errors = []
+        running = msfs_running()
+        for dll in candidates:
+            sm, err = self._connect(SimConnect, dll, running)
+            if sm is not None:
+                self.sm, self.dll_path = sm, dll
+                self.aq = AircraftRequests(self.sm, _time=200)
+                return
+            SimReader.errors.append(f"{dll} -> {err}")
+        if not SimReader.errors:
+            SimReader.errors.append("nessuna SimConnect.dll trovata sull'PC")
+        raise ConnectionError("impossibile collegarsi a SimConnect")
+
+    @staticmethod
+    def _connect(SimConnectClass, dll, running):
+        """Prova una DLL: True solo se SimConnect_Open risponde e il sim risponde."""
+        try:
+            sm = SimConnectClass(auto_connect=False, library_path=str(dll))
+        except Exception as e:
+            return None, f"DLL non caricabile ({e})"
+
+        opened = {}
+        original = sm.dll.Open
+
+        def _open(*args):
+            res = original(*args)
+            try:
+                opened["hr"] = int(res)
+            except Exception:
+                opened["hr"] = None
+            return res
+
+        sm.dll.Open = _open
+        failed = []
+
+        def worker():
+            try:
+                sm.connect()
+            except BaseException as e:  # ConnectionError o errore Windows
+                failed.append(e)
+
+        t = threading.Thread(target=worker, daemon=True)
+        t.start()
+        t.join(8 if running else 4)
+        if opened.get("hr") != 0 or not sm.ok:
+            # sblocca l'attesa interna di pysimconnect e ferma il dispatcher
+            sm.ok = True
+            sm.quit = 1
+            t.join(2)
+            if failed:
+                return None, str(failed[0])
+            return None, _hr_text(opened.get("hr"))
+        return sm, ""
 
     def read(self):
         out = {}
@@ -218,7 +349,31 @@ def main():
     ap.add_argument("--server", help="URL del server JeppViewer")
     ap.add_argument("--simulate", action="store_true", help="modalità prova senza MSFS")
     ap.add_argument("--once", action="store_true", help="invia un solo campione ed esce")
+    ap.add_argument("--diag", action="store_true", help="mostra lo stato di SimConnect ed esce")
     args = ap.parse_args()
+
+    if args.diag:
+        print()
+        print("=" * 64)
+        print("  JeppViewer Tracker - diagnostica SimConnect")
+        print("=" * 64)
+        running = msfs_running()
+        state = "si" if running else ("no" if running is False else "non verificabile")
+        print(f"  Simulatore avviato: {state}")
+        dlls = simconnect_dlls()
+        print(f"  SimConnect.dll trovate: {len(dlls)}")
+        for d in dlls:
+            print(f"    - {d}")
+        try:
+            r = SimReader()
+            print(f"  [OK] collegato usando {r.dll_path}")
+            d = r.read()
+            print(f"  lat {d['lat']} lon {d['lon']} quota {d['alt']} velocita {d['gs']}")
+        except Exception as e:
+            print(f"  [x] {e}")
+            for line in SimReader.errors:
+                print(f"      - {line}")
+        return 0
 
     cfg = load_config()
     if args.server:
@@ -260,10 +415,20 @@ def main():
                     print("  Modalità SIMULAZIONE attiva (nessun MSFS richiesto)")
                 else:
                     try:
-                        reader = SimReader()
-                        print("  MSFS collegato (SimConnect)")
+                        reader = SimReader(cfg.get("simconnect_dll"))
+                        print(f"  MSFS collegato (SimConnect: {reader.dll_path})")
+                        if cfg.get("simconnect_dll") != str(reader.dll_path):
+                            cfg["simconnect_dll"] = str(reader.dll_path)
+                            save_config(cfg)
                     except Exception as e:
-                        print(f"  [..] MSFS non collegato ({e}) - riprovo tra 5 s")
+                        if msfs_running() is False:
+                            print("  [..] MSFS non e' avviato: apri il simulatore e carica un volo, riprovo tra 5 s")
+                        else:
+                            print(f"  [..] MSFS non collegato ({e}): riprovo tra 5 s")
+                            for line in SimReader.errors[:4]:
+                                print(f"        - {line}")
+                            print("        Suggerimento: carica un volo (non solo il menu) e chiudi altri")
+                            print("        programmi collegati al simulatore (FSUIPC, FS2Crew, ...).")
                         time.sleep(5)
                         continue
 

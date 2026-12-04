@@ -726,7 +726,7 @@ function renderProfilo() {
   </div>
   <div class="card">
     <h3>Tracker per MSFS</h3>
-    <div class="hint">Crea un token, poi avvia <b>MSFS-Tablet-Tracker.exe</b> sul PC: ti chiederà server e token (una volta sola).</div>
+    <div class="hint">Crea un token, poi avvia <b>tracker Fede.exe</b> sul PC: ti chiederà server e token (una volta sola).</div>
     <div style="height:12px"></div>
     <button class="btn" id="trk-token">Genera token tracker</button>
     <div id="trk-out"></div>
