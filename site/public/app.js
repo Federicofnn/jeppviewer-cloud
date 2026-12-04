@@ -29,12 +29,22 @@ const esc = (s) =>
   String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 /* ------------------------------- API ------------------------------- */
+/* Il sito gira sia sul Worker (stessa origine) sia su GitHub Pages, dove le
+   API stanno su un altro dominio: in quel caso uso l'URL assoluto. */
+const API_BASE = (() => {
+  const h = location.hostname;
+  if (!h || location.protocol === "file:") return "https://jeppviewer-cloud-xqeo6v.freebuff.site";
+  if (h === "localhost" || h === "127.0.0.1" || h === "[::1]" || /(^|\.)freebuff\.site$/.test(h)) return "";
+  return "https://jeppviewer-cloud-xqeo6v.freebuff.site";
+})();
+const apiUrl = (p) => (/^https?:/i.test(p) ? p : API_BASE + p);
+
 async function api(path, opts = {}) {
   const { method = "GET", body = null } = opts;
   const headers = {};
   if (body) headers["content-type"] = "application/json";
   if (S.token) headers.authorization = "Bearer " + S.token;
-  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const res = await fetch(apiUrl(path), { method, headers, body: body ? JSON.stringify(body) : undefined });
   let j = {};
   try {
     j = await res.json();
@@ -591,7 +601,7 @@ function renderChartList() {
 
 function bindChartList() {
   document.querySelectorAll(".chart[data-file]").forEach((el) => {
-    el.onclick = () => openOverlay(el.dataset.label, "/api/chart?pdf=1&file=" + encodeURIComponent(el.dataset.file));
+    el.onclick = () => openOverlay(el.dataset.label, apiUrl("/api/chart?pdf=1&file=" + encodeURIComponent(el.dataset.file)));
   });
 }
 

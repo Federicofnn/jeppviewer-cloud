@@ -20,14 +20,32 @@
 const HF_REPO_DEFAULT = "Splitfnn/jepp-data";
 const SESSION_DAYS = 180;
 
+// Il frontend gira anche su GitHub Pages (github.io): le API devono essere
+// raggiungibili da un'altra origine. L'autenticazione viaggia in un header
+// Bearer (nessun cookie), quindi l'asterisco non espone sessioni.
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "authorization, content-type",
+  "access-control-expose-headers": "content-disposition, content-type",
+  "access-control-max-age": "86400",
+};
+
+const withCors = (res) => {
+  const h = new Headers(res.headers);
+  for (const k of Object.keys(CORS)) h.set(k, CORS[k]);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+};
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
       try {
-        return await api(request, env, ctx, url);
+        return withCors(await api(request, env, ctx, url));
       } catch (err) {
-        return json({ ok: false, error: String((err && err.message) || err) }, 500);
+        return json({ ok: false, error: String((err && err.message) || err) }, 500, CORS);
       }
     }
     return env.ASSETS.fetch(request);

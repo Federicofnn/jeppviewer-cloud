@@ -3,7 +3,8 @@
 Sito + backend del tracker **JeppViewer**: account, piano di volo SimBrief, volo live,
 logbook e consultazione delle cartine Jeppesen.
 
-- **Sito**: https://jeppviewer-cloud-xqeo6v.freebuff.site
+- **Sito su GitHub Pages**: https://federicofnn.github.io/jeppviewer-cloud/
+- Sito anche su Cloudflare (stesse pagine, API sulla stessa origine): https://jeppviewer-cloud-xqeo6v.freebuff.site
 - Backend: Cloudflare Worker (`site/src/index.js`) + database D1
 - Frontend: single page app statica (`site/public`)
 - Tracker per MSFS: `tracker/jepp_tracker.py` (compilato in `tracker Fede.exe`)
@@ -83,6 +84,24 @@ npx wrangler dev --ip 127.0.0.1 --port 8788 --var HF_TOKEN:<token>
 ```bash
 cd site && npx wrangler deploy
 ```
+
+### Pubblicare il sito su GitHub Pages
+
+La cartella `site/public` è il sito completo: va copiata nel branch `gh-pages`.
+
+```bash
+rm -rf /tmp/ghp && mkdir -p /tmp/ghp && cd /tmp/ghp
+git init -b gh-pages && cp -r <progetto>/site/public/. . && touch .nojekyll
+git add -A && git commit -m "Sito JeppViewer"
+git remote add origin https://github.com/Federicofnn/jeppviewer-cloud.git
+git push -f origin gh-pages
+```
+
+GitHub Pages serve il sito su `https://federicofnn.github.io/jeppviewer-cloud/`.
+Su quel dominio `app.js` riconosce di non essere sul Worker e chiama le API con
+l'URL assoluto (`https://jeppviewer-cloud-xqeo6v.freebuff.site/api/...`), che rispondono
+con CORS aperto (`access-control-allow-origin: *`). L'autenticazione viaggia solo
+nell'header `Authorization: Bearer`, quindi nessun cookie viene esposto.
 
 ## Tracker
 
