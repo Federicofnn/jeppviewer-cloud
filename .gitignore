@@ -1,0 +1,13 @@
+# Pubblico solo il sito e il tracker (nessun segreto, nessun dataset)
+*
+!.gitignore
+!/.gitignore
+!/README.md
+!/site
+!/site/**
+!/tracker
+!/tracker/**
+/site/.secrets/
+/tracker/__pycache__/
+*.pyc
+/site/.wrangler/

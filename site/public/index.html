@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0a0f1a" />
+<title>JeppViewer Cloud</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div id="app"><div class="boot">Caricamento…</div></div>
+<div id="overlay" class="overlay hidden">
+  <div class="overlay-head">
+    <div id="overlay-title" class="overlay-title">Chart</div>
+    <button class="icon-btn" id="overlay-close" aria-label="Chiudi">✕</button>
+  </div>
+  <iframe id="overlay-frame" title="Chart"></iframe>
+</div>
+<div id="toast" class="toast hidden"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
