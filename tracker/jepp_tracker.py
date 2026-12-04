@@ -213,100 +213,224 @@ def _hr_text(hr):
     return "SimConnect non ha risposto (MSFS non avviato o ancora in caricamento)"
 
 
-class SimReader:
-    """Legge i dati da MSFS via SimConnect, scegliendo automaticamente la DLL.
+SIM_VARS = (
+    ("lat", b"PLANE LATITUDE", b"degrees"),
+    ("lon", b"PLANE LONGITUDE", b"degrees"),
+    ("alt", b"PLANE ALTITUDE", b"feet"),
+    ("ias", b"AIRSPEED INDICATED", b"knots"),
+    ("gs", b"GPS GROUND SPEED", b"knots"),
+    ("hdg", b"PLANE HEADING DEGREES TRUE", b"degrees"),
+    ("vsi", b"VERTICAL SPEED", b"feet per minute"),
+    ("ground", b"SIM ON GROUND", b"bool"),
+)
 
-    Con MSFS 2024 serve la SimConnect.dll nuova (quella inclusa nell'eseguibile):
-    la DLL vecchia di FSX non riesce a collegarsi.
+
+def _hr(hr):
+    if isinstance(hr, int):
+        return "0x%08X" % (hr & 0xFFFFFFFF)
+    return str(hr)
+
+
+class SimNative:
+    """Legge i dati da MSFS chiamando direttamente le funzioni di SimConnect.
+
+    Non usa librerie di terzi: apre la connessione, definisce le variabili,
+    chiede un campione e legge la risposta che arriva a SimConnect_CallDispatch.
     """
 
-    VARS = {
-        "lat": "PLANE_LATITUDE",
-        "lon": "PLANE_LONGITUDE",
-        "alt": "PLANE_ALTITUDE",
-        "ias": "AIRSPEED INDICATED",
-        "gs": "GPS GROUND SPEED",
-        "hdg": "PLANE HEADING DEGREES TRUE",
-        "vsi": "VERTICAL SPEED",
-        "ground": "SIM ON GROUND",
-        "title": "TITLE",
-    }
+    OBJECT_ID_USER = 0
+    PERIOD_ONCE = 2
+    DATATYPE_FLOAT64 = 4
+    DEFINITION_ID = 1
+    REQUEST_ID = 1
+    RECV_EXCEPTION = 1
+    RECV_SIMOBJECT_DATA = 8
+    RECV_SIMOBJECT_DATA_BYTYPE = 9
+
+    def __init__(self, dll_path):
+        import ctypes
+        from ctypes import wintypes
+
+        ct = ctypes
+        DWORD, HANDLE, HWND = wintypes.DWORD, wintypes.HANDLE, wintypes.HWND
+        HRESULT = ct.c_long
+
+        class RECV(ct.Structure):
+            _fields_ = [("dwSize", DWORD), ("dwVersion", DWORD), ("dwID", DWORD)]
+
+        class RECV_OBJ(ct.Structure):
+            _fields_ = [
+                ("dwSize", DWORD), ("dwVersion", DWORD), ("dwID", DWORD),
+                ("dwRequestID", DWORD), ("dwObjectID", DWORD), ("dwDefineID", DWORD),
+                ("dwFlags", DWORD), ("dwEntryNumber", DWORD), ("dwOutOf", DWORD),
+                ("dwDefineCount", DWORD), ("dwData", DWORD),
+            ]
+
+        class RECV_EXC(ct.Structure):
+            _fields_ = [
+                ("dwSize", DWORD), ("dwVersion", DWORD), ("dwID", DWORD),
+                ("dwException", DWORD), ("dwSendID", DWORD), ("dwIndex", DWORD),
+            ]
+
+        self.ct = ct
+        self.RECV, self.RECV_OBJ, self.RECV_EXC = RECV, RECV_OBJ, RECV_EXC
+        self.PROTO = ct.WINFUNCTYPE(None, ct.POINTER(RECV), DWORD, ct.c_void_p)
+        self.dll = ct.WinDLL(str(dll_path))
+        self.h = HANDLE()
+        self._sample = None
+        self._exception = None
+        self.vars = []
+        self.skipped = []
+        self._proc = self.PROTO(self._dispatch)
+
+        self._open = self.dll.SimConnect_Open
+        self._open.restype = HRESULT
+        self._open.argtypes = [ct.POINTER(HANDLE), ct.c_char_p, HWND, DWORD, HANDLE, DWORD]
+
+        self._close = self.dll.SimConnect_Close
+        self._close.restype = HRESULT
+        self._close.argtypes = [HANDLE]
+
+        self._add = self.dll.SimConnect_AddToDataDefinition
+        self._add.restype = HRESULT
+        self._add.argtypes = [HANDLE, DWORD, ct.c_char_p, ct.c_char_p, ct.c_int, ct.c_float, DWORD]
+
+        self._request = self.dll.SimConnect_RequestDataOnSimObject
+        self._request.restype = HRESULT
+        self._request.argtypes = [HANDLE, DWORD, DWORD, DWORD, ct.c_int, DWORD, DWORD, DWORD, DWORD]
+
+        self._call_dispatch = self.dll.SimConnect_CallDispatch
+        self._call_dispatch.restype = HRESULT
+        self._call_dispatch.argtypes = [HANDLE, self.PROTO, ct.c_void_p]
+
+    # ------------------------------- callback --------------------------------
+
+    def _dispatch(self, pdata, cbdata, pctx):
+        ct = self.ct
+        try:
+            rid = int(ct.cast(pdata, ct.POINTER(self.RECV)).contents.dwID)
+        except Exception:
+            return
+        addr = ct.cast(pdata, ct.c_void_p).value
+        if not addr:
+            return
+        if rid in (self.RECV_SIMOBJECT_DATA, self.RECV_SIMOBJECT_DATA_BYTYPE):
+            try:
+                count = int(ct.cast(addr, ct.POINTER(self.RECV_OBJ)).contents.dwDefineCount)
+            except Exception:
+                count = len(SIM_VARS)
+            total = len(self.vars) or len(SIM_VARS)
+            count = max(1, min(count, total))
+            data = ct.cast(addr + 40, ct.POINTER(ct.c_double))
+            self._sample = [data[i] for i in range(count)]
+        elif rid == self.RECV_EXCEPTION:
+            try:
+                self._exception = int(ct.cast(addr, ct.POINTER(self.RECV_EXC)).contents.dwException)
+            except Exception:
+                self._exception = -1
+
+    # ---------------------------------- API ----------------------------------
+
+    def open(self):
+        hr = self._open(self.ct.byref(self.h), b"JeppViewer Tracker", None, 0, None, 0)
+        if hr != 0:
+            raise ConnectionError("SimConnect_Open ha restituito %s" % _hr(hr))
+        for var in SIM_VARS:
+            key, name, units = var
+            hr = self._add(
+                self.h, self.DEFINITION_ID, name, units, self.DATATYPE_FLOAT64, 0.0, 0xFFFFFFFF
+            )
+            if hr == 0:
+                self.vars.append(var)
+            else:
+                self.skipped.append("%s (%s)" % (name.decode(errors="ignore"), _hr(hr)))
+        if not any(v[0] in ("lat", "lon") for v in self.vars):
+            raise ConnectionError("il simulatore rifiuta le variabili di posizione")
+
+    def read(self, timeout=2.0):
+        self._sample = None
+        self._exception = None
+        hr = self._request(
+            self.h, self.REQUEST_ID, self.DEFINITION_ID, self.OBJECT_ID_USER,
+            self.PERIOD_ONCE, 0, 0, 0, 0,
+        )
+        if hr != 0:
+            raise ConnectionError(
+                "SimConnect_RequestDataOnSimObject ha restituito %s" % _hr(hr)
+            )
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            self._call_dispatch(self.h, self._proc, None)
+            if self._sample:
+                break
+            time.sleep(0.02)
+        if not self._sample:
+            if self._exception is not None:
+                raise ConnectionError(
+                    "il simulatore ha rifiutato la richiesta (SimConnect %s)" % self._exception
+                )
+            raise ConnectionError("nessun dato dal simulatore: carica un volo, il menu non basta")
+        values = self._sample + [None] * (len(self.vars) - len(self._sample))
+        out = {key: value for (key, _, _), value in zip(self.vars, values)}
+        out["ground"] = bool(out.get("ground") or 0)
+        if out.get("lat") is None or out.get("lon") is None:
+            raise ConnectionError("il simulatore non fornisce la posizione dell'aereo")
+        return out
+
+    def close(self):
+        try:
+            self._close(self.h)
+        except Exception:
+            pass
+
+
+class SimReader:
+    """Trova una SimConnect.dll che funzioni e legge i dati del volo.
+
+    Il costruttore riesce solo se arriva un campione vero dal simulatore, così
+    "MSFS collegato" viene scritto solo quando i dati ci sono davvero.
+    """
 
     errors = []
 
     def __init__(self, preferred=None):
-        from SimConnect import SimConnect, AircraftRequests  # import locale
-
         candidates = simconnect_dlls()
         if preferred:
             pref = Path(preferred)
             candidates = [c for c in candidates if str(c).lower() != str(pref).lower()]
             candidates.insert(0, pref)
         SimReader.errors = []
-        running = msfs_running()
+        self._first = None
         for dll in candidates:
-            sm, err = self._connect(SimConnect, dll, running)
-            if sm is not None:
-                self.sm, self.dll_path = sm, dll
-                self.aq = AircraftRequests(self.sm, _time=200)
-                return
-            SimReader.errors.append(f"{dll} -> {err}")
+            native = None
+            try:
+                native = SimNative(dll)
+                native.open()
+                self._first = native.read(1.5)
+            except Exception as e:
+                if native is not None:
+                    native.close()
+                SimReader.errors.append("%s (%s): %s" % (Path(dll).name, Path(dll).parent, e))
+                continue
+            self.native = native
+            self.dll_path = Path(dll)
+            self.skipped = list(native.skipped)
+            return
         if not SimReader.errors:
-            SimReader.errors.append("nessuna SimConnect.dll trovata sull'PC")
-        raise ConnectionError("impossibile collegarsi a SimConnect")
-
-    @staticmethod
-    def _connect(SimConnectClass, dll, running):
-        """Prova una DLL: True solo se SimConnect_Open risponde e il sim risponde."""
-        try:
-            sm = SimConnectClass(auto_connect=False, library_path=str(dll))
-        except Exception as e:
-            return None, f"DLL non caricabile ({e})"
-
-        opened = {}
-        original = sm.dll.Open
-
-        def _open(*args):
-            res = original(*args)
-            try:
-                opened["hr"] = int(res)
-            except Exception:
-                opened["hr"] = None
-            return res
-
-        sm.dll.Open = _open
-        failed = []
-
-        def worker():
-            try:
-                sm.connect()
-            except BaseException as e:  # ConnectionError o errore Windows
-                failed.append(e)
-
-        t = threading.Thread(target=worker, daemon=True)
-        t.start()
-        t.join(8 if running else 4)
-        if opened.get("hr") != 0 or not sm.ok:
-            # sblocca l'attesa interna di pysimconnect e ferma il dispatcher
-            sm.ok = True
-            sm.quit = 1
-            t.join(2)
-            if failed:
-                return None, str(failed[0])
-            return None, _hr_text(opened.get("hr"))
-        return sm, ""
+            SimReader.errors.append("nessuna SimConnect.dll trovata sul PC")
+        raise ConnectionError("SimConnect non risponde")
 
     def read(self):
-        out = {}
-        for key, var in self.VARS.items():
-            try:
-                out[key] = self.aq.get(var, _time=200)
-            except Exception:
-                out[key] = None
-        if out.get("lat") is None or out.get("lon") is None:
-            raise ConnectionError("SimConnect non risponde")
-        return out
+        if self._first is not None:
+            sample, self._first = self._first, None
+            return sample
+        return self.native.read()
 
+    def close(self):
+        try:
+            self.native.close()
+        except Exception:
+            pass
 
 class Simulator:
     """Modalità --simulate: volo finto LIMC → LIRF per provare il collegamento."""
@@ -366,9 +490,12 @@ def main():
             print(f"    - {d}")
         try:
             r = SimReader()
-            print(f"  [OK] collegato usando {r.dll_path}")
             d = r.read()
+            print(f"  [OK] dati ricevuti usando {r.dll_path}")
             print(f"  lat {d['lat']} lon {d['lon']} quota {d['alt']} velocita {d['gs']}")
+            for line in getattr(r, "skipped", []):
+                print(f"  variabile non disponibile: {line}")
+            r.close()
         except Exception as e:
             print(f"  [x] {e}")
             for line in SimReader.errors:
@@ -416,10 +543,6 @@ def main():
                 else:
                     try:
                         reader = SimReader(cfg.get("simconnect_dll"))
-                        print(f"  MSFS collegato (SimConnect: {reader.dll_path})")
-                        if cfg.get("simconnect_dll") != str(reader.dll_path):
-                            cfg["simconnect_dll"] = str(reader.dll_path)
-                            save_config(cfg)
                     except Exception as e:
                         if msfs_running() is False:
                             print("  [..] MSFS non e' avviato: apri il simulatore e carica un volo, riprovo tra 5 s")
@@ -427,10 +550,14 @@ def main():
                             print(f"  [..] MSFS non collegato ({e}): riprovo tra 5 s")
                             for line in SimReader.errors[:4]:
                                 print(f"        - {line}")
-                            print("        Suggerimento: carica un volo (non solo il menu) e chiudi altri")
+                            print("        Suggerimento: entra in volo (il menu non basta) e chiudi altri")
                             print("        programmi collegati al simulatore (FSUIPC, FS2Crew, ...).")
                         time.sleep(5)
                         continue
+                    if cfg.get("simconnect_dll") != str(reader.dll_path):
+                        cfg["simconnect_dll"] = str(reader.dll_path)
+                        save_config(cfg)
+                    print(f"  MSFS collegato (SimConnect: {reader.dll_path})")
 
             d = reader.read()
             payload = {
@@ -463,7 +590,10 @@ def main():
             print("\n  Uscita.")
             return 0
         except Exception as e:
-            reader = None if isinstance(e, ConnectionError) else reader
+            if isinstance(e, ConnectionError):
+                if reader is not None:
+                    reader.close()
+                reader = None
             print(f"  [!] {e} - riprovo")
         time.sleep(INTERVAL if not sim_mode else 1.0)
 

@@ -106,11 +106,17 @@ nell'header `Authorization: Bearer`, quindi nessun cookie viene esposto.
 ## Tracker
 
 ```bash
-pip install requests pysimconnect
+pip install requests
 python tracker/jepp_tracker.py            # avvio (chiede l'account la prima volta)
 python tracker/jepp_tracker.py --setup    # riconfigura account/server
 python tracker/jepp_tracker.py --simulate # prova senza MSFS
+python tracker/jepp_tracker.py --diag     # diagnostica SimConnect
 ```
+
+SimConnect viene chiamato direttamente (ctypes) dalla DLL inclusa: non serve
+`pysimconnect` né nessun altro pacchetto del simulatore. Il tracker chiede un
+campione reale al simulatore e scrive "MSFS collegato" solo quando i dati
+arrivano davvero.
 
 Configurazione salvata in `%APPDATA%\JeppViewer\tracker.json`.
 Il file `tracker/simconnect/SimConnect.dll` (versione nuova, MSFS 2020/2024) viene incluso
