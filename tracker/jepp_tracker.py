@@ -341,7 +341,7 @@ class Simulator:
 
 def main():
     try:
-        sys.stdout.reconfigure(line_buffering=True)
+        sys.stdout.reconfigure(line_buffering=True, errors="replace")
     except Exception:
         pass
     ap = argparse.ArgumentParser(add_help=True)
@@ -407,7 +407,7 @@ def main():
                 plan_at = time.time()
                 plan = fetch_plan(cfg.get("simbrief"))
                 if plan:
-                    print(f"  Piano: {plan['dep']} → {plan['arr']}  {plan['callsign']} {plan['aircraft']} {plan['reg']}")
+                    print(f"  Piano: {plan['dep']} -> {plan['arr']}  {plan['callsign']} {plan['aircraft']} {plan['reg']}")
 
             if reader is None:
                 if sim_mode:
@@ -449,7 +449,7 @@ def main():
             }
             res = api(server, "/api/ingest", payload, token=token)
             ts = datetime.now().strftime("%H:%M:%S")
-            route = f"{(plan or {}).get('dep', '????')}→{(plan or {}).get('arr', '????')}"
+            route = f"{(plan or {}).get('dep', '????')}->{(plan or {}).get('arr', '????')}"
             print(
                 f"  {ts}  {route}  {payload['lat']:.4f} {payload['lon']:.4f} "
                 f"ALT {payload['alt']:5.0f}  GS {payload['gs']:3.0f}  HDG {payload['hdg']:3.0f}  "
