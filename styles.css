@@ -348,7 +348,11 @@ input::placeholder{color:#4d5f78}
 /* --------- modalità embedded nell'app Android (?embed=1) -----------
    La topbar la disegna l'app nativa, così non si sovrappone nulla. */
 body.embed .topbar{display:none}
-body.embed .app{grid-template-rows:0 minmax(0,1fr) 46dvh}
+/* l'app disegna il pannello (chart, piano, volo, logbook): qui resta solo la mappa */
+body.embed .app{grid-template-rows:0 minmax(0,1fr) 0}
+body.embed .panel{display:none}
+body.embed .layers{transform:scale(.82);transform-origin:top left}
+body.embed .toast{bottom:84px}
 
 /* ----------------------------- responsive -------------------------- */
 @media(max-width:900px){
