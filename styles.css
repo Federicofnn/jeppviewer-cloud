@@ -181,15 +181,17 @@ input::placeholder{color:#4d5f78}
 .raw.route{max-height:110px;overflow:auto;font-size:10px}
 
 /* ------------------------------ liste ------------------------------ */
-.list{display:flex;flex-direction:column;gap:5px}
+.list{display:flex;flex-direction:column;gap:5px;min-width:0}
 .ri{display:flex;align-items:center;gap:8px;background:#0b131e;border:1px solid var(--line);
-  border-radius:9px;padding:6px 8px;cursor:pointer;text-align:left;width:100%}
+  border-radius:9px;padding:7px 9px;cursor:pointer;text-align:left;width:100%;min-width:0;overflow:hidden}
 .ri:hover{border-color:#2a4361;background:#0f1a27}
-.ri-id{font-weight:800;font-size:12px;min-width:54px;color:#fff;font-variant-numeric:tabular-nums}
-.ri-main{flex:1;min-width:0}
-.ri-t{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ri-s{font-size:10px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ri-r{font-size:11px;color:var(--acc);font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ri-id{flex:0 0 auto;font-weight:800;font-size:12px;min-width:52px;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ri-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.ri-t,.ri-s{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ri-t{font-size:11.5px;font-weight:600;line-height:1.25}
+.ri-s{font-size:10px;color:var(--dim);line-height:1.25}
+.ri-r{flex:0 0 auto;margin-left:2px;font-size:11px;color:var(--acc);font-weight:700;
+  font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
 .dot{width:7px;height:7px;border-radius:50%;flex:0 0 auto}
 
 /* ------------------------- gruppi chart ---------------------------- */
