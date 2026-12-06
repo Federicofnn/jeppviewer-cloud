@@ -156,6 +156,8 @@ input::placeholder{color:#4d5f78}
 .pill.ifr{color:#2a0505;background:var(--red);border-color:transparent}
 .pill.lifr{color:#f3e8ff;background:var(--purple);border-color:transparent}
 .pill.live{color:#9af7e5;border-color:#1c4f47;background:#08211d}
+.pill.vatsim{color:#9af7e5;border-color:#1c4f47;background:#08211d}
+.pill.ivao{color:#bcd7ff;border-color:#234a7a;background:#0a1728}
 .kv{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .kv>div{background:#0a1220;border:1px solid var(--line);border-radius:9px;padding:6px 8px;min-width:0}
 .kv b{display:block;font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -176,6 +178,13 @@ input::placeholder{color:#4d5f78}
 .prog{position:relative;height:4px;border-radius:99px;background:#16222f;margin:10px 0 4px;overflow:hidden}
 .prog i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg,#1fb9a0,#37e0c4);border-radius:99px}
 .prog-lbl{display:flex;justify-content:space-between;font-size:10px;color:var(--dim);font-variant-numeric:tabular-nums}
+/* arrivo previsto: tre riquadri, ricalcolati a ogni campione (vento e GS reali) */
+.eta{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:7px}
+.eta-b{background:#0a1220;border:1px solid var(--line);border-radius:9px;padding:6px 8px;min-width:0}
+.eta-b b{display:block;font-size:13.5px;font-weight:800;font-variant-numeric:tabular-nums;color:#d9fff8;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.eta-b span{display:block;font-size:9px;letter-spacing:.6px;text-transform:uppercase;color:var(--dim);margin-top:1px}
+.eta-note{margin-top:5px;font-size:10px}
 .raw{background:#0a1018;border:1px solid var(--line);border-radius:8px;padding:7px 8px;
   font-family:ui-monospace,Consolas,monospace;font-size:10.5px;color:#9fb3cc;word-break:break-word;line-height:1.5}
 .raw.route{max-height:110px;overflow:auto;font-size:10px}
@@ -288,6 +297,8 @@ input::placeholder{color:#4d5f78}
   padding:1px 5px;border-radius:4px;letter-spacing:.2px}
 .ph-none{display:flex;align-items:center;gap:8px;padding:8px}
 .ph-none img{width:26px;height:26px;object-fit:contain;border-radius:4px;background:#0d1826}
+.ph-ico{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;background:#0d1826;
+  border:1px solid var(--line2);color:var(--acc);font-size:16px;flex:0 0 auto}
 .ph-none b{display:block;font-size:11px}
 .ph-none span{font-size:9.5px;color:var(--dim)}
 
@@ -311,6 +322,13 @@ input::placeholder{color:#4d5f78}
   box-shadow:0 0 0 3px rgba(245,176,35,.18)}
 .apt-lbl{font-size:10px;font-weight:800;letter-spacing:.6px;color:#ffd27a;background:rgba(5,10,16,.7);
   padding:1px 4px;border-radius:4px;white-space:nowrap}
+
+/* numeri dei piazzali (gate/stand) come sui cartelli dell'aeroporto */
+.stand{
+  font-size:9.5px;font-weight:700;letter-spacing:.3px;color:#b6f5c8;background:rgba(8,20,14,.86);
+  border:1px solid rgba(120,220,150,.55);border-radius:3px;padding:1px 4px;pointer-events:none;
+  font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.45)
+}
 
 /* ------------------------------ viewer ----------------------------- */
 .viewer{position:fixed;inset:0;z-index:80;background:#04070c;display:flex;flex-direction:column}

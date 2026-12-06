@@ -87,10 +87,12 @@
     apt: {},            // icao -> {id,lat,lon,name}
     aptKey: "", aptMarks: [],
     base: localStorage.getItem("jv_base") || "dark",
-    show: Object.assign({ vatsim: true, radar: false, metar: false },
+    show: Object.assign({ vatsim: true, ivao: true, route: true, gates: true, radar: false, metar: false },
       JSON.parse(localStorage.getItem("jv_show") || "{}")),
     map: null, mapReady: false, follow: false, fitted: false, ownMarker: null,
-    vatsim: [], vatsimAt: 0, metarNear: [], photos: {}, aptIcao: "", aptKeyCard: "", aptClosed: "",
+    vatsim: [], vatsimAt: 0, ivao: [], ivaoAt: 0,
+    metarNear: [], photos: {}, aptIcao: "", aptKeyCard: "", aptClosed: "",
+    aptLayout: {}, aptLayoutKey: "", standMarkers: [], layoutTimer: null,
     radarHost: "", radarFrames: [], radarIdx: 0, radarTimer: null,
     charts: null, chartsIcao: "", metarIcao: "", metarSel: null,
     logbook: [], flightDetail: null,
@@ -111,9 +113,15 @@
   };
   const OVERLAYS = [
     { id: "vatsim", label: "Traffico VATSIM", icon: "✈" },
+    { id: "ivao",   label: "Traffico IVAO",   icon: "🛫" },
+    { id: "route",  label: "Rotta pianificata", icon: "🧭" },
+    { id: "gates",  label: "Gate e piste",    icon: "🅿" },
     { id: "radar",  label: "Radar pioggia",   icon: "🌧" },
     { id: "metar",  label: "METAR aeroporti", icon: "🌡" },
   ];
+
+  /* Tutti gli aerei delle due reti (VATSIM + IVAO) in un'unica lista. */
+  const allPilots = () => S.vatsim.concat(S.ivao);
 
   function styleFor(key) {
     const b = BASES[key] || BASES.dark;
@@ -144,6 +152,7 @@
     m.on("style.load", onStyleLoad);
     m.on("moveend", () => {
       updateAirportCard();
+      scheduleAirportLayout();
       clearTimeout(S.metarDebounce);
       S.metarDebounce = setTimeout(() => { if (S.show.metar) loadMetarBbox(); }, 1400);
     });
@@ -151,14 +160,18 @@
       const f = e.features && e.features[0];
       if (f) showPilotDetail(f.properties.cs);
     });
+    m.on("click", "ivao-layer", (e) => {
+      const f = e.features && e.features[0];
+      if (f) showPilotDetail(f.properties.cs);
+    });
     m.on("click", "metar-dots", (e) => {
       const f = e.features && e.features[0];
       if (f) openMeteo(f.properties.id);
     });
-    ["vatsim-layer", "metar-dots"].forEach((id) =>
+    ["vatsim-layer", "ivao-layer", "metar-dots"].forEach((id) =>
       m.on("mouseenter", id, () => (m.getCanvas().style.cursor = "pointer"))
     );
-    ["vatsim-layer", "metar-dots"].forEach((id) =>
+    ["vatsim-layer", "ivao-layer", "metar-dots"].forEach((id) =>
       m.on("mouseleave", id, () => (m.getCanvas().style.cursor = ""))
     );
   }
@@ -232,6 +245,20 @@
         },
       });
 
+    if (!m.getSource("ivao")) m.addSource("ivao", { type: "geojson", data: empty });
+    if (!has("ivao-layer"))
+      m.addLayer({
+        id: "ivao-layer", type: "symbol", source: "ivao",
+        layout: {
+          "icon-image": ["get", "band"],
+          "icon-size": ["interpolate", ["linear"], ["zoom"], 2, 0.34, 5, 0.5, 8, 0.72, 12, 0.95],
+          "icon-rotate": ["get", "hdg"],
+          "icon-rotation-alignment": "map",
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
+        },
+      });
+
     if (!m.getSource("metar-pts")) m.addSource("metar-pts", { type: "geojson", data: empty });
     if (!has("metar-dots"))
       m.addLayer({
@@ -287,17 +314,36 @@
           "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.8, 12, 4, 14, 8, 17, 16],
         },
       });
-    if (!has("apt-runway-lbl"))
+    /* Numeri di pista scritti come sui cartelli: un'etichetta per ogni testata
+       (16L, 16R, 34L, 34R), non "16L/34R" attaccati sulla stessa riga. Le
+       testate arrivano da OpenStreetMap e le posiziona loadAirportLayout(). */
+    if (!m.getSource("rwy-ends")) m.addSource("rwy-ends", { type: "geojson", data: empty });
+    if (!has("apt-rwy-end"))
       m.addLayer({
-        id: "apt-runway-lbl", type: "symbol", source: omt, "source-layer": "aeroway", minzoom: 12.2,
-        filter: ["all", ["==", ["get", "class"], "runway"], ["has", "ref"]],
+        id: "apt-rwy-end", type: "symbol", source: "rwy-ends", minzoom: 11.4,
         layout: {
           "text-field": ["get", "ref"],
           "text-font": ["Noto Sans Regular"],
-          "text-size": 10,
-          "symbol-placement": "line",
+          "text-size": ["interpolate", ["linear"], ["zoom"], 11.4, 9, 14, 11.5, 17, 14],
+          "text-allow-overlap": true,
+          "text-ignore-placement": true,
+          "text-padding": 1,
         },
-        paint: { "text-color": "#ffffff", "text-halo-color": "#0a1220", "text-halo-width": 1.8 },
+        paint: { "text-color": "#ff7a59", "text-halo-color": "#05080f", "text-halo-width": 1.7 },
+      });
+    /* Lettere dei raccordi (A, B, C…) dove OSM le ha, come sulla carta a terra. */
+    if (!has("apt-taxi-lbl"))
+      m.addLayer({
+        id: "apt-taxi-lbl", type: "symbol", source: omt, "source-layer": "aeroway", minzoom: 14.2,
+        filter: ["all", ["==", ["get", "class"], "taxiway"], ["has", "ref"]],
+        layout: {
+          "text-field": ["get", "ref"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 14.2, 8.5, 17, 11],
+          "symbol-placement": "line",
+          "text-padding": 6,
+        },
+        paint: { "text-color": "#bdf5cf", "text-halo-color": "#05080f", "text-halo-width": 1.5 },
       });
     if (!has("apt-name"))
       m.addLayer({
@@ -328,6 +374,7 @@
     drawMetar();
     updateOwn(S.live.flight, S.live.positions);
     drawPlan();
+    loadAirportLayout(false);
     if (S.show.radar) { buildRadarLayers(); startRadarAnim(); }
   }
 
@@ -367,6 +414,12 @@
       if (S.show.vatsim) fetchTraffic();
       else if (S.map && S.map.getSource("vatsim")) S.map.getSource("vatsim").setData({ type: "FeatureCollection", features: [] });
     }
+    if (id === "ivao") {
+      if (S.show.ivao) fetchIvao();
+      else if (S.map && S.map.getSource("ivao")) S.map.getSource("ivao").setData({ type: "FeatureCollection", features: [] });
+    }
+    if (id === "route") drawPlan();
+    if (id === "gates") loadAirportLayout(true);
     if (id === "metar") {
       if (S.show.metar) loadMetarBbox();
       else if (S.map && S.map.getSource("metar-pts")) S.map.getSource("metar-pts").setData({ type: "FeatureCollection", features: [] });
@@ -410,10 +463,15 @@
 
   function drawTraffic() {
     if (!S.map || !S.mapReady) return;
-    const src = S.map.getSource("vatsim");
+    drawNet("vatsim", S.vatsim);
+    drawNet("ivao", S.ivao);
+  }
+
+  function drawNet(source, list) {
+    const src = S.map && S.map.getSource(source);
     if (!src) return;
     const feats = [];
-    for (const p of S.vatsim) {
+    for (const p of list || []) {
       if (!isFinite(p.lat) || !isFinite(p.lon)) continue;
       feats.push({
         type: "Feature",
@@ -437,13 +495,33 @@
     }
   }
 
+  async function fetchIvao() {
+    try {
+      const r = await api("/api/ivao");
+      S.ivao = r.pilots || [];
+      S.ivaoAt = r.updated || 0;
+      drawTraffic();
+      updateTopbar();
+      if (S.tab === "traffico") renderTrafficList();
+    } catch (e) {
+      /* IVAO non raggiungibile: la mappa resta con VATSIM */
+    }
+  }
+
+  function fetchAllTraffic() {
+    if (S.show.vatsim || S.tab === "traffico") fetchTraffic();
+    if (S.show.ivao || S.tab === "traffico") fetchIvao();
+  }
+
   function showPilotDetail(cs) {
-    const p = S.vatsim.find((x) => x.callsign === cs);
+    const p = allPilots().find((x) => x.callsign === cs);
     if (!p || !S.map) return;
     const el = $("#detail");
     el.classList.remove("hidden");
     el.innerHTML =
-      '<div class="d-top"><span class="d-cs">' + esc(p.callsign) + '</span><span class="pill">' + esc(p.ac || "—") + '</span>' +
+      '<div class="d-top"><span class="d-cs">' + esc(p.callsign) + '</span>' +
+      '<span class="pill ' + (p.net === "IVAO" ? "ivao" : "vatsim") + '">' + esc(p.net || "VATSIM") + '</span>' +
+      '<span class="pill">' + esc(p.ac || "—") + '</span>' +
       '<button class="d-x" data-close-detail>✕</button></div>' +
       '<div class="d-route"><span>' + esc(p.dep || "????") + '</span><span class="dim">→</span><span>' + esc(p.arr || "????") + '</span></div>' +
       '<div class="d-row"><span>Quota</span><b>' + (p.alt >= 10000 ? "FL" + Math.round(p.alt / 100) : num(p.alt) + " ft") + '</b></div>' +
@@ -454,12 +532,19 @@
       (p.route ? '<div class="d-route-txt">' + esc(p.route) + '</div>' : "") +
       '<div class="ph" id="d-photo"><div class="ph-load">foto…</div></div>';
     S.map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(S.map.getZoom(), 6), duration: 700 });
-    fetchPhoto("p:" + p.callsign + ":" + (p.reg || ""), { reg: p.reg, callsign: p.callsign }).then((res) =>
+    fetchPhoto("p:" + p.callsign + ":" + (p.reg || ""), { reg: p.reg, callsign: p.callsign, type: p.ac }).then((res) =>
       renderPhotoInto("d-photo", res, p.ac || p.callsign)
     );
   }
 
   /* --------------------------- foto aereo ---------------------------- */
+  function photoPlaceholder(titleText) {
+    return (
+      '<div class="ph-none"><span class="ph-ico">✈</span><div><b>' + esc(titleText || "Aeromobile") +
+      '</b><span>foto non disponibile per questa registrazione</span></div></div>'
+    );
+  }
+
   function fetchPhoto(key, params) {
     if (!key) return Promise.resolve(null);
     if (Object.prototype.hasOwnProperty.call(S.photos, key)) return Promise.resolve(S.photos[key]);
@@ -479,23 +564,24 @@
     const p = res && res.photo;
     const a = res && res.airline;
     if (!p) {
-      box.innerHTML = a && a.logo
-        ? '<div class="ph-none"><img src="' + esc(a.logo) + '" alt=""><div><b>' + esc(a.name) + '</b><span>foto non disponibile</span></div></div>'
-        : '<div class="ph-none"><div><b>' + esc((a && a.name) || titleText || "Aeromobile") + '</b><span>foto non disponibile</span></div></div>';
+      box.innerHTML = photoPlaceholder((a && a.name) || titleText);
       return;
     }
     box.innerHTML =
       '<a class="ph-link" href="' + esc(p.link || "#") + '" target="_blank" rel="noopener">' +
       '<img src="' + esc(p.url) + '" alt="' + esc(titleText || "Aereo") + '" loading="lazy">' +
       '<span class="ph-cred">© ' + esc(p.photographer || "—") + " · " + esc(p.source || "Planespotters.net") + "</span></a>";
+    /* se l'archivio blocca l'immagine resta un riquadro pulito, mai un buco */
+    const img = box.querySelector("img");
+    if (img) img.onerror = () => { box.innerHTML = photoPlaceholder(titleText); };
   }
 
   function loadFlightPhoto(f) {
     if (!f) return;
     const reg = (f.reg || "").trim();
     const key = reg ? "r:" + reg : "c:" + (f.callsign || "");
-    fetchPhoto(key, reg ? { reg: reg } : { callsign: f.callsign }).then((res) =>
-      renderPhotoInto("lb-photo", res, (f.aircraft || "") + " " + reg)
+    fetchPhoto(key, reg ? { reg: reg, type: f.aircraft } : { callsign: f.callsign, type: f.aircraft }).then((res) =>
+      renderPhotoInto("lb-photo", res, ((f.aircraft || "") + " " + reg).trim())
     );
   }
 
@@ -504,7 +590,8 @@
     if (!f || S.tab !== "volo" || !S.user) return;
     const reg = (S.plan && S.plan.reg) || f.reg || S.settings.reg || "";
     const key = reg ? "r:" + reg : "c:" + (f.callsign || "");
-    fetchPhoto(key, reg ? { reg: reg } : { callsign: f.callsign }).then((res) =>
+    const type = (S.plan && S.plan.aircraftType) || f.aircraft || "";
+    fetchPhoto(key, reg ? { reg: reg, type: type } : { callsign: f.callsign, type: type }).then((res) =>
       renderPhotoInto("own-photo", res, (f.aircraft || "") + " " + (reg || ""))
     );
   }
@@ -543,12 +630,210 @@
       const refs = [];
       for (const f of feats) {
         const r = (f.properties || {}).ref;
-        if (r && refs.indexOf(r) < 0) refs.push(String(r).trim());
+        if (!r) continue;
+        /* OSM scrive "16L/34R": qui servono i due numeri separati. */
+        String(r).split(/[\/,\-–]/).forEach((part) => {
+          const d = rwyDesignator(part);
+          if (d && refs.indexOf(d) < 0) refs.push(d);
+        });
       }
-      return refs.slice(0, 6);
+      return refs.slice(0, 8);
     } catch (e) {
       return [];
     }
+  }
+
+  /* ------------------ piste, testate e gate (OpenStreetMap) ---------------- */
+  /* Le etichette delle piste si calcolano dalle testate vere della pista:
+     cosi si leggono "16L" da una parte e "34R" dall'altra, come sui cartelli,
+     mai "16L/34R" attaccati in mezzo alla pista. I numeri dei piazzali
+     arrivano dalle parking_position/gate di OSM, come su VATSIM Radar. */
+  function rwyDesignator(ref) {
+    const m = String(ref || "").toUpperCase().replace(/\s+/g, "").match(/^(\d{1,2})([LRC]?)$/);
+    if (!m) return "";
+    let n = Number(m[1]);
+    if (!(n >= 1 && n <= 36)) return "";
+    return String(n).padStart(2, "0") + (m[2] || "");
+  }
+
+  function rwyReciprocal(des) {
+    const m = String(des || "").match(/^(\d{2})([LRC]?)$/);
+    if (!m) return "";
+    let n = (Number(m[1]) + 18) % 36;
+    if (n === 0) n = 36;
+    const side = m[2] === "L" ? "R" : m[2] === "R" ? "L" : "";
+    return String(n).padStart(2, "0") + side;
+  }
+
+  const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+  function bearingDeg(a, b) {
+    const f1 = a[0] * D2R, f2 = b[0] * D2R, dl = (b[1] - a[1]) * D2R;
+    const y = Math.sin(dl) * Math.cos(f2);
+    const x = Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl);
+    return (Math.atan2(y, x) * R2D + 360) % 360;
+  }
+
+  function moveNm(pt, brg, dNm) {
+    const R = 3440.065, f1 = pt[0] * D2R, l1 = pt[1] * D2R, t = brg * D2R, dr = dNm / R;
+    const f2 = Math.asin(Math.sin(f1) * Math.cos(dr) + Math.cos(f1) * Math.sin(dr) * Math.cos(t));
+    const l2 = l1 + Math.atan2(Math.sin(t) * Math.sin(dr) * Math.cos(f1), Math.cos(dr) - Math.sin(f1) * Math.sin(f2));
+    return [f2 * R2D, ((l2 * R2D + 540) % 360) - 180];
+  }
+
+  /* Il testo resta dritto anche per le piste 25/34. */
+  const upright = (brg) => (brg > 90 && brg < 270 ? (brg + 180) % 360 : brg);
+
+  function setRunwayEnds(feats) {
+    const src = S.map && S.map.getSource("rwy-ends");
+    if (src) src.setData({ type: "FeatureCollection", features: feats });
+  }
+
+  function clearStands() {
+    S.standMarkers.forEach((m) => m.remove());
+    S.standMarkers = [];
+  }
+
+  function setStands(list) {
+    clearStands();
+    if (!S.map || !S.show.gates) return;
+    if (S.map.getZoom() < 13.2) return;
+    (list || []).slice(0, 260).forEach((st) => {
+      if (!isFinite(st.lat) || !isFinite(st.lon) || !st.ref) return;
+      const el = document.createElement("div");
+      el.className = "stand";
+      el.textContent = st.ref;
+      S.standMarkers.push(new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([st.lon, st.lat]).addTo(S.map));
+    });
+  }
+
+  async function loadAirportLayout(force) {
+    if (!S.map || !S.mapReady) return;
+    if (!S.show.gates) {
+      setRunwayEnds([]);
+      clearStands();
+      S.aptLayoutKey = "";
+      return;
+    }
+    const z = S.map.getZoom();
+    if (z < 11.4) {
+      setRunwayEnds([]);
+      clearStands();
+      S.aptLayoutKey = "";
+      return;
+    }
+    const apt = airportNearCenter();
+    if (!apt) return;
+    const nowMs = Date.now();
+    if (!force && nowMs - (S.layoutAt || 0) < 4000) return;
+    const c = S.map.getCenter();
+    const key = (apt.icao || apt.name || "?") + "@" + c.lat.toFixed(1) + "," + c.lng.toFixed(1) + (z >= 13.2 ? "|gate" : "|rwy");
+    if (!force && key === S.aptLayoutKey) {
+      if (z >= 13.2 && !S.standMarkers.length && S.aptLayout[key]) setStands(S.aptLayout[key].stands);
+      return;
+    }
+    S.aptLayoutKey = key;
+    S.layoutAt = nowMs;
+    try {
+      /* intanto le testate si leggono dai dati vettoriali: etichette subito,
+         poi Overpass aggiunge i gate e le piste mancanti. */
+      setRunwayEnds(buildRunwayEnds(linesFromTiles()));
+      const r = await api("/api/runways?lat=" + c.lat.toFixed(3) + "&lon=" + c.lng.toFixed(3) + "&r=3200");
+      if (!r || !r.ok) return;
+      if (S.aptLayoutKey !== key) return;
+      /* se Overpass non ha le piste, restano le testate lette dai tile */
+      const apiEnds = buildRunwayEnds(r.lines || []);
+      if (apiEnds.length) setRunwayEnds(apiEnds);
+      S.aptLayout[key] = { stands: r.stands || [] };
+      setStands(r.stands || []);
+    } catch (e) {
+      /* Overpass lento o giù: restano le testate dalle mappe vettoriali */
+      setRunwayEnds(buildRunwayEnds(linesFromTiles()));
+    }
+  }
+
+  /* Piste lette dai tile vettoriali (nessuna richiesta esterna). */
+  function linesFromTiles() {
+    const out = [];
+    if (!S.map) return out;
+    try {
+      const feats = S.map.querySourceFeatures(omtSourceId(), {
+        sourceLayer: "aeroway",
+        filter: ["all", ["==", ["get", "class"], "runway"], ["has", "ref"]],
+      });
+      const seen = {};
+      for (const f of feats) {
+        const ref = (f.properties || {}).ref;
+        const g = f.geometry || {};
+        const lines = g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : [];
+        for (const ln of lines) {
+          if (!ln || ln.length < 2) continue;
+          const points = ln.map((pt) => [pt[1], pt[0]]);
+          const k = String(ref) + "|" + points[0].join(",") + "|" + points[points.length - 1].join(",");
+          if (seen[k]) continue;
+          seen[k] = 1;
+          out.push({ ref: ref, taxi: false, points: points });
+        }
+      }
+    } catch (e) {
+      return out;
+    }
+    return out;
+  }
+
+  function buildRunwayEnds(lines) {
+    const feats = [];
+    for (const ln of lines || []) {
+      if (ln.taxi || !ln.ref) continue;
+      const pts = ln.points || [];
+      if (pts.length < 2) continue;
+      const a = pts[0], b = pts[pts.length - 1];
+      const len = gcDist(a[0], a[1], b[0], b[1]);
+      if (len < 0.25) continue;
+      const brg = bearingDeg(a, b);
+      const parts = String(ln.ref).split(/[\/,\-–]/).map(rwyDesignator).filter(Boolean);
+      const d0 = parts[0];
+      if (!d0) continue;
+      const d1 = parts[1] || rwyReciprocal(d0);
+      const inset = Math.min(0.16, Math.max(0.03, len * 0.13));
+      const p0 = moveNm(a, brg, inset);
+      const p1 = moveNm(b, (brg + 180) % 360, inset);
+      feats.push({ type: "Feature", geometry: { type: "Point", coordinates: [p0[1], p0[0]] }, properties: { ref: d0, rot: upright(brg) } });
+      if (d1) feats.push({ type: "Feature", geometry: { type: "Point", coordinates: [p1[1], p1[0]] }, properties: { ref: d1, rot: upright((brg + 180) % 360) } });
+    }
+    return feats;
+  }
+
+  /* Aeroporto vicino al centro: prima l'etichetta dell'aerodromo, altrimenti
+     la presenza di una pista entro 4 NM (funziona anche senza etichette). */
+  function airportNearCenter() {
+    const apt = airportUnderCenter();
+    if (apt) return apt;
+    if (!S.map) return null;
+    try {
+      const feats = S.map.querySourceFeatures(omtSourceId(), {
+        sourceLayer: "aeroway",
+        filter: ["==", ["get", "class"], "runway"],
+      });
+      const c = S.map.getCenter();
+      for (const f of feats) {
+        const g = f.geometry || {};
+        const lines =
+          g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : [];
+        for (const ln of lines) {
+          for (const pt of ln) {
+            if (isFinite(pt[0]) && gcDist(c.lat, c.lng, pt[1], pt[0]) < 4) return { icao: "", name: "rwy" };
+          }
+        }
+      }
+    } catch (e) {
+      return null;
+    }
+    return null;
+  }
+
+  function scheduleAirportLayout() {
+    clearTimeout(S.layoutTimer);
+    S.layoutTimer = setTimeout(() => loadAirportLayout(false), 450);
   }
 
   function updateAirportCard() {
@@ -603,7 +888,7 @@
   }
 
   function focusPilot(cs) {
-    const p = S.vatsim.find((x) => x.callsign === cs);
+    const p = allPilots().find((x) => x.callsign === cs);
     if (!p) return;
     if (S.tab !== "traffico") { S.tab = "traffico"; renderPanel(); }
     showPilotDetail(cs);
@@ -829,20 +1114,42 @@
   }
 
   /* ------------------------------ volo live ---------------------------- */
+  /* "02:15" / "2:15" del piano SimBrief -> secondi */
+  function parseClock(s) {
+    const m = /^(\d{1,3}):([0-5]\d)$/.exec(String(s || "").trim());
+    return m ? (Number(m[1]) * 60 + Number(m[2])) * 60 : 0;
+  }
+
+  /* Progresso, tempo in volo e arrivo previsto: si ricalcolano a ogni
+     campione. La velocità effettiva è la GS reale (quindi il vento in pancia
+     o in faccia conta già); a terra si usa la media del piano SimBrief. */
   function progressOf(f) {
-    let total = 0, done = 0;
+    const plan = S.plan || {};
+    let total = Number(plan.distanceNm) || 0;
     const dep = S.apt[f.dep], arr = S.apt[f.arr];
-    if (dep && arr) {
-      total = gcDist(dep.lat, dep.lon, arr.lat, arr.lon);
-      if (isFinite(f.lat) && isFinite(f.lon)) done = gcDist(dep.lat, dep.lon, f.lat, f.lon);
+    if (!total && dep && arr) total = gcDist(dep.lat, dep.lon, arr.lat, arr.lon);
+    let done = Number(f.distance) || 0;
+    if (dep && isFinite(f.lat) && isFinite(f.lon)) {
+      done = Math.max(done, gcDist(dep.lat, dep.lon, f.lat, f.lon) * 0.98);
     }
-    if (!total && S.plan && S.plan.distanceNm) total = S.plan.distanceNm;
-    if (!total) total = Math.max(f.distance || 0, 1);
-    done = Math.min(Math.max(done, f.distance || 0), total);
-    const pct = Math.max(0, Math.min(100, (done / total) * 100));
+    if (!total) total = Math.max(done, 1);
+    done = Math.min(done, total);
     const rem = Math.max(0, total - done);
-    const left = f.gs > 60 ? "ETA " + fmtDur((rem / f.gs) * 3600) : Math.round(rem) + " NM alla meta";
-    return { pct, done, left, total };
+    const pct = Math.max(0, Math.min(100, (done / total) * 100));
+
+    const blockSec = parseClock(plan.blockTime);
+    const avgKt = blockSec > 0 && plan.distanceNm ? plan.distanceNm / (blockSec / 3600) : 0;
+    const gs = Number(f.gs) || 0;
+    const eff = gs >= 80 ? gs : avgKt || 440;
+    const eteSec = (rem / Math.max(60, eff)) * 3600;
+    const nowS = Math.floor(Date.now() / 1000);
+    const startAt = f.takeoff_at || f.started_at || 0;
+    const elapsed = startAt ? Math.max(0, nowS - startAt) : 0;
+    const etaAt = nowS + eteSec;
+    const schedArr = startAt && blockSec ? startAt + blockSec : 0;
+    const deltaSec = schedArr ? Math.round(etaAt - schedArr) : null;
+    const left = Math.round(rem) + " NM a destinazione";
+    return { pct, done, rem, total, left, eteSec, etaAt, elapsed, eff, gs, avgKt, deltaSec };
   }
 
   function setOwnTrack(positions) {
@@ -959,6 +1266,16 @@
     }
   }
 
+  /* "Calcolato con GS 438 kt, vento incluso · +6 min sul piano" */
+  function etaNote(pr) {
+    let s = "GS " + Math.round(pr.eff) + " kt (vento incluso)";
+    if (pr.deltaSec != null) {
+      const m = Math.round(pr.deltaSec / 60);
+      s += m === 0 ? " · in orario sul piano" : " · " + (m > 0 ? "+" : "−") + Math.abs(m) + " min sul piano";
+    }
+    return esc(s);
+  }
+
   function updateLiveDOM() {
     const f = S.live.flight;
     if (!f) return;
@@ -969,12 +1286,16 @@
     const lastPos = S.live.positions.length ? S.live.positions[S.live.positions.length - 1] : null;
     set("#v-done", Math.round(pr.done) + " NM fatti");
     set("#v-left", esc(pr.left));
+    set("#v-eta", esc(fmtDur(pr.eteSec)));
+    set("#v-eta-clock", esc(fmtUTC(pr.etaAt)));
+    set("#v-elapsed", esc(fmtDur(pr.elapsed)));
+    set("#v-eta-note", etaNote(pr));
     set("#v-alt", num(f.alt));
     set("#v-gs", num(f.gs));
     set("#v-hdg", num(f.hdg));
     set("#v-vs", lastPos && lastPos.vsi != null ? (lastPos.vsi > 0 ? "+" : "") + num(lastPos.vsi) : "—");
     set("#v-dist", Math.round(f.distance || 0));
-    set("#v-time", fmtDur((f.last_at || f.started_at || 0) - (f.started_at || 0)));
+    set("#v-time", fmtDur(pr.elapsed));
   }
 
   function updateHud() {
@@ -990,7 +1311,9 @@
       '<span><span class="h-k">ALT</span> <span class="h-v">' + num(f.alt) + " ft</span></span>" +
       '<span><span class="h-k">GS</span> <span class="h-v">' + num(f.gs) + " kt</span></span>" +
       '<span><span class="h-k">HDG</span> <span class="h-v">' + num(f.hdg) + "°</span></span>" +
-      '<span><span class="h-k">DIST</span> <span class="h-v">' + Math.round(f.distance || 0) + " NM</span></span>";
+      '<span><span class="h-k">DIST</span> <span class="h-v">' + Math.round(f.distance || 0) + " NM</span></span>" +
+      '<span class="h-sep"></span>' +
+      '<span><span class="h-k">ETA</span> <span class="h-v">' + fmtUTC(progressOf(f).etaAt) + "</span></span>";
   }
 
   /* -------------------------------- piano ------------------------------ */
@@ -1011,7 +1334,7 @@
     if (!S.map || !S.mapReady) return;
     const src = S.map.getSource("plan-route");
     if (!src) return;
-    const coords = planCoords();
+    const coords = S.show.route ? planCoords() : [];
     src.setData({
       type: "FeatureCollection",
       features: coords.length > 1 ? [{ type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: {} }] : [],
@@ -1050,6 +1373,24 @@
     } finally {
       const b2 = $("[data-sb-load]");
       if (b2) { b2.disabled = false; b2.textContent = "Carica piano"; }
+    }
+  }
+
+  /* Piano caricato in automatico all'avvio: così barra, ETA e rotta ci sono
+     anche aprendo il sito su un altro dispositivo (basta l'account). */
+  async function autoLoadPlan(user) {
+    if (!user) return;
+    try {
+      const r = await api("/api/plan", { method: "POST", body: { simbrief: user } });
+      if (!r.plan) return;
+      S.plan = r.plan;
+      try { localStorage.setItem("jv_plan", JSON.stringify(r.plan)); } catch (e) {}
+      await ensureAirports([r.plan.origin, r.plan.dest]);
+      drawPlan();
+      setAirportMarks(S.live.flight);
+      if (S.tab === "piano" || S.tab === "volo") renderPanel();
+    } catch (e) {
+      /* SimBrief non raggiungibile: si resta senza piano, nessun errore */
     }
   }
 
@@ -1249,7 +1590,7 @@
     if (S.tab === "volo") loadOwnPhoto();
     if (S.tab === "traffico") {
       renderTrafficList();
-      if (!S.vatsim.length) fetchTraffic();
+      if (!allPilots().length) fetchAllTraffic();
     }
     if (S.tab === "meteo") {
       renderMetarNear();
@@ -1294,6 +1635,12 @@
         '<div class="ph wide" id="own-photo"><div class="ph-load">foto…</div></div>' +
         '<div class="prog"><i id="v-prog" style="width:' + pr.pct.toFixed(1) + '%"></i></div>' +
         '<div class="prog-lbl"><span id="v-done">' + Math.round(pr.done) + ' NM fatti</span><span id="v-left">' + esc(pr.left) + "</span></div>" +
+        '<div class="eta">' +
+        '<div class="eta-b"><b id="v-eta">' + esc(fmtDur(pr.eteSec)) + '</b><span>Arrivo tra</span></div>' +
+        '<div class="eta-b"><b id="v-eta-clock">' + esc(fmtUTC(pr.etaAt)) + '</b><span>Ora prevista</span></div>' +
+        '<div class="eta-b"><b id="v-elapsed">' + esc(fmtDur(pr.elapsed)) + '</b><span>In volo</span></div>' +
+        "</div>" +
+        '<div class="small eta-note" id="v-eta-note">' + etaNote(pr) + "</div>" +
         '<div class="statgrid" style="margin-top:9px">' +
         '<div class="stat"><b id="v-alt">' + num(f.alt) + '</b><span>Altitudine ft</span></div>' +
         '<div class="stat"><b id="v-gs">' + num(f.gs) + '</b><span>Velocità kt</span></div>' +
@@ -1318,8 +1665,8 @@
 
   function tabTraffico() {
     return (
-      '<div class="card"><div class="card-h"><h3>Traffico VATSIM</h3><div class="sp"></div><span class="small" id="trf-count">' +
-      (S.vatsim.length ? S.vatsim.length + " aerei in rete" : "carico…") + "</span></div>" +
+      '<div class="card"><div class="card-h"><h3>Traffico VATSIM + IVAO</h3><div class="sp"></div><span class="small" id="trf-count">' +
+      (allPilots().length ? S.vatsim.length + " VATSIM · " + S.ivao.length + " IVAO" : "carico…") + "</span></div>" +
       '<div class="field"><input id="trf-q" placeholder="Filtra callsign, partenza, arrivo" value="' + esc(S.trfQuery) + '">' +
       '<button class="btn sm" data-trf-refresh>↻</button></div></div>' +
       '<div class="list" id="trf-list"></div>'
@@ -1330,12 +1677,12 @@
     const box = $("#trf-list");
     if (!box) return;
     const q = (S.trfQuery || "").toUpperCase().trim();
-    const rows = S.vatsim
+    const rows = allPilots()
       .filter((p) =>
         !q || (p.callsign || "").toUpperCase().includes(q) || (p.dep || "").includes(q) || (p.arr || "").includes(q)
       )
       .sort((a, b) => (b.alt || 0) - (a.alt || 0))
-      .slice(0, 80);
+      .slice(0, 100);
     if (!rows.length) {
       box.innerHTML = '<div class="small">Nessun aereo con questo filtro.</div>';
       return;
@@ -1347,12 +1694,12 @@
           (p.alt > 24000 ? "#f472b6" : p.alt > 12000 ? "#fbbf24" : p.alt > 500 ? "#34d399" : "#9fb0c4") + '"></span>' +
           '<span class="ri-id">' + esc(p.callsign) + "</span>" +
           '<span class="ri-main"><span class="ri-t">' + esc((p.dep || "????") + " → " + (p.arr || "????")) + "</span>" +
-          '<span class="ri-s">' + esc(p.ac || "") + " · " + num(p.gs) + " kt</span></span>" +
+          '<span class="ri-s">' + esc((p.net === "IVAO" ? "IVAO" : "VATSIM") + " · " + (p.ac || "") + " · " + num(p.gs) + " kt") + "</span></span>" +
           '<span class="ri-r">' + (p.alt >= 10000 ? "FL" + Math.round(p.alt / 100) : num(p.alt) + "ft") + "</span></button>"
       )
       .join("");
     const c = $("#trf-count");
-    if (c) c.textContent = S.vatsim.length + " aerei in rete";
+    if (c) c.textContent = S.vatsim.length + " VATSIM · " + S.ivao.length + " IVAO";
   }
 
   function tabMeteo() {
@@ -1583,9 +1930,9 @@
     if (S.live.flight) {
       chip.className = "chip live";
       chip.textContent = "live " + (S.live.flight.callsign || "");
-    } else if (S.vatsim.length) {
+    } else if (allPilots().length) {
       chip.className = "chip";
-      chip.textContent = S.vatsim.length + " aerei";
+      chip.textContent = S.vatsim.length + " VATSIM · " + S.ivao.length + " IVAO";
     } else {
       chip.className = "chip";
       chip.textContent = "rete";
@@ -1606,7 +1953,7 @@
           items.push({ kind: "apt", id: a.icao, t: a.icao, s: (a.name || "") + " · " + (a.city || "") })
         );
         const uq = q.toUpperCase();
-        S.vatsim
+        allPilots()
           .filter((p) => (p.callsign || "").toUpperCase().startsWith(uq))
           .slice(0, 4)
           .forEach((p) => items.push({ kind: "pilot", id: p.callsign, t: p.callsign, s: (p.dep || "?") + " → " + (p.arr || "?") + " · " + (p.ac || "") }));
@@ -1661,7 +2008,7 @@
       S.tab = tab.dataset.tab;
       S.flightDetail = null;
       renderPanel();
-      if (S.tab === "traffico") fetchTraffic();
+      if (S.tab === "traffico") fetchAllTraffic();
       if (S.tab === "meteo") { renderMetarNear(); if (!S.metarNear.length) loadMetarBbox(); }
       return;
     }
@@ -1842,6 +2189,7 @@
         S.stats = me.stats || {};
         renderTopbar();
         renderPanel();
+        if (!S.plan && S.settings.simbrief) autoLoadPlan(S.settings.simbrief);
       } catch (e) {
         S.token = "";
         try { localStorage.removeItem("jv_token"); } catch (err) {}
@@ -1851,9 +2199,9 @@
     pollLive();
     restoreLayers();
     S.timer = setInterval(pollLive, 6000);
-    S.trfTimer = setInterval(() => { if (S.show.vatsim || S.tab === "traffico") fetchTraffic(); }, 30000);
+    S.trfTimer = setInterval(fetchAllTraffic, 30000);
     S.radarRefresh = setInterval(() => { if (S.show.radar) loadRadar(); }, 240000);
-    setTimeout(fetchTraffic, 300);
+    setTimeout(fetchAllTraffic, 300);
     if (S.plan) { ensureAirports([S.plan.origin, S.plan.dest]).then(() => { drawPlan(); setAirportMarks(S.live.flight); }); }
   }
 
