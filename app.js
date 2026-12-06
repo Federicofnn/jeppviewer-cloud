@@ -704,12 +704,12 @@
   function setStands(list) {
     clearStands();
     if (!S.map || !S.show.gates) return;
-    if (S.map.getZoom() < 13.2) return;
-    (list || []).slice(0, 260).forEach((st) => {
-      if (!isFinite(st.lat) || !isFinite(st.lon) || !st.ref) return;
+    if (S.map.getZoom() < 12.6) return;
+    (list || []).slice(0, 1200).forEach((st) => {
+      if (!isFinite(st.lat) || !isFinite(st.lon)) return;
       const el = document.createElement("div");
-      el.className = "stand";
-      el.textContent = st.ref;
+      el.className = st.ref ? "stand" : "stand dot";
+      if (st.ref) el.textContent = st.ref;
       S.standMarkers.push(new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([st.lon, st.lat]).addTo(S.map));
     });
   }
@@ -734,9 +734,9 @@
     const nowMs = Date.now();
     if (!force && nowMs - (S.layoutAt || 0) < 4000) return;
     const c = S.map.getCenter();
-    const key = (apt.icao || apt.name || "?") + "@" + c.lat.toFixed(1) + "," + c.lng.toFixed(1) + (z >= 13.2 ? "|gate" : "|rwy");
+    const key = (apt.icao || apt.name || "?") + "@" + c.lat.toFixed(1) + "," + c.lng.toFixed(1) + (z >= 12.6 ? "|gate" : "|rwy");
     if (!force && key === S.aptLayoutKey) {
-      if (z >= 13.2 && !S.standMarkers.length && S.aptLayout[key]) setStands(S.aptLayout[key].stands);
+      if (z >= 12.6 && !S.standMarkers.length && S.aptLayout[key]) setStands(S.aptLayout[key].stands);
       return;
     }
     S.aptLayoutKey = key;
@@ -745,12 +745,28 @@
       /* intanto le testate si leggono dai dati vettoriali: etichette subito,
          poi Overpass aggiunge i gate e le piste mancanti. */
       setRunwayEnds(buildRunwayEnds(linesFromTiles()));
-      const r = await api("/api/runways?lat=" + c.lat.toFixed(3) + "&lon=" + c.lng.toFixed(3) + "&r=3200");
+      const r = await api(
+        "/api/runways?lat=" + c.lat.toFixed(3) + "&lon=" + c.lng.toFixed(3) + "&r=3200" +
+          "&icao=" + encodeURIComponent(apt.icao || ""),
+      );
       if (!r || !r.ok) return;
       if (S.aptLayoutKey !== key) return;
-      /* se Overpass non ha le piste, restano le testate lette dai tile */
-      const apiEnds = buildRunwayEnds(r.lines || []);
-      if (apiEnds.length) setRunwayEnds(apiEnds);
+      /* OurAirports dà le due testate con numero e coordinate esatte: è la
+         fonte preferita. Se manca, si usano le piste OSM o dei tile. */
+      if (r.ends && r.ends.length) {
+        setRunwayEnds(
+          r.ends
+            .filter((e) => isFinite(e.lat) && isFinite(e.lon) && e.ref)
+            .map((e) => ({
+              type: "Feature",
+              geometry: { type: "Point", coordinates: [e.lon, e.lat] },
+              properties: { ref: e.ref },
+            })),
+        );
+      } else {
+        const apiEnds = buildRunwayEnds(r.lines || []);
+        if (apiEnds.length) setRunwayEnds(apiEnds);
+      }
       S.aptLayout[key] = { stands: r.stands || [] };
       setStands(r.stands || []);
     } catch (e) {
@@ -788,26 +804,78 @@
     return out;
   }
 
+  /* Direzione (gradi) scritta in un designatore: "16L" -> 160. */
+  function rwyHeading(des) {
+    const m = String(des || "").match(/^(\d{2})/);
+    if (!m) return null;
+    const n = Number(m[1]);
+    return n === 0 ? 0 : n * 10;
+  }
+  function angDiff(a, b) {
+    const d = Math.abs(a - b) % 360;
+    return d > 180 ? 360 - d : d;
+  }
+
+  /* Testate delle piste: ogni numero va alla sua soglia vera.
+     - Le piste possono arrivare a pezzi (tile vettoriali tagliati): prima si
+       ricompone la coppia di punti più lontani per ogni ref, così si ottengono
+       le due testate reali.
+     - La direzione del way OSM non segue l'ordine del ref ("07C/25C" può
+       essere disegnato da sud a nord): il numero si assegna confrontando la
+       prua di ogni testata con la direzione del designatore, non l'ordine. */
   function buildRunwayEnds(lines) {
-    const feats = [];
-    for (const ln of lines || []) {
-      if (ln.taxi || !ln.ref) continue;
+    const groups = {};
+    (lines || []).forEach((ln) => {
+      if (ln.taxi || !ln.ref) return;
       const pts = ln.points || [];
-      if (pts.length < 2) continue;
-      const a = pts[0], b = pts[pts.length - 1];
-      const len = gcDist(a[0], a[1], b[0], b[1]);
-      if (len < 0.25) continue;
+      if (pts.length < 2) return;
+      const key = String(ln.ref).toUpperCase();
+      const g = groups[key] || (groups[key] = []);
+      for (const p of pts) if (isFinite(p[0]) && isFinite(p[1])) g.push(p);
+    });
+    const feats = [];
+    Object.keys(groups).forEach((ref) => {
+      const pts = groups[ref];
+      let a = pts[0], b = pts[1], len = -1;
+      for (let i = 0; i < pts.length; i++) {
+        for (let j = i + 1; j < pts.length; j++) {
+          const d = gcDist(pts[i][0], pts[i][1], pts[j][0], pts[j][1]);
+          if (d > len) { len = d; a = pts[i]; b = pts[j]; }
+        }
+      }
+      if (len < 0.25) return;
       const brg = bearingDeg(a, b);
-      const parts = String(ln.ref).split(/[\/,\-–]/).map(rwyDesignator).filter(Boolean);
-      const d0 = parts[0];
-      if (!d0) continue;
-      const d1 = parts[1] || rwyReciprocal(d0);
-      const inset = Math.min(0.16, Math.max(0.03, len * 0.13));
-      const p0 = moveNm(a, brg, inset);
-      const p1 = moveNm(b, (brg + 180) % 360, inset);
-      feats.push({ type: "Feature", geometry: { type: "Point", coordinates: [p0[1], p0[0]] }, properties: { ref: d0, rot: upright(brg) } });
-      if (d1) feats.push({ type: "Feature", geometry: { type: "Point", coordinates: [p1[1], p1[0]] }, properties: { ref: d1, rot: upright((brg + 180) % 360) } });
-    }
+      const ends = [
+        { p: a, h: brg, used: false },
+        { p: b, h: (brg + 180) % 360, used: false },
+      ];
+      const parts = String(ref).split(/[\/,\-–]/).map(rwyDesignator).filter(Boolean);
+      const place = (des) => {
+        const hd = rwyHeading(des);
+        if (hd == null) return;
+        let pick = -1, best = 999;
+        ends.forEach((e, i) => {
+          if (e.used) return;
+          const d = angDiff(e.h, hd);
+          if (d < best) { best = d; pick = i; }
+        });
+        const e = ends[pick];
+        if (!e) return;
+        e.used = true;
+        const inset = Math.min(0.1, Math.max(0.025, len * 0.08));
+        const q = moveNm(e.p, e.h, inset);
+        feats.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [q[1], q[0]] },
+          properties: { ref: des, rot: upright(e.h) },
+        });
+      };
+      parts.slice(0, 2).forEach(place);
+      if (parts.length === 1) {
+        const other = rwyReciprocal(parts[0]);
+        if (other) place(other);
+      }
+    });
     return feats;
   }
 
@@ -2179,8 +2247,17 @@
   }
 
   async function boot() {
-    // dentro l'app Android (?embed=1) la topbar è quella nativa dell'app
-    if (new URLSearchParams(location.search).get("embed") === "1") document.body.classList.add("embed");
+    // dentro l'app Android (?embed=1) la topbar è quella nativa dell'app:
+    // la mappa resta pulita e i livelli si aprono da un tasto piccolo.
+    if (new URLSearchParams(location.search).get("embed") === "1") {
+      document.body.classList.add("embed");
+      const lb = document.createElement("button");
+      lb.type = "button";
+      lb.className = "embed-layers";
+      lb.textContent = "☰ Livelli";
+      lb.addEventListener("click", () => document.body.classList.toggle("show-layers"));
+      document.body.appendChild(lb);
+    }
     buildLayerUI();
     initMap();
     renderPanel();

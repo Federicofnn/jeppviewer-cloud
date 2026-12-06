@@ -292,7 +292,7 @@ input::placeholder{color:#4d5f78}
 .ph.wide{aspect-ratio:16/8}
 .ph .ph-load{font-size:10.5px;color:var(--dim);padding:8px}
 .ph-link{display:block;position:relative}
-.ph-link img{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover}
+.ph-link img{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:contain;background:#0d1826}
 .ph-cred{position:absolute;right:5px;bottom:4px;font-size:8.5px;color:#d8e6f5;background:rgba(4,8,14,.62);
   padding:1px 5px;border-radius:4px;letter-spacing:.2px}
 .ph-none{display:flex;align-items:center;gap:8px;padding:8px}
@@ -329,6 +329,8 @@ input::placeholder{color:#4d5f78}
   border:1px solid rgba(120,220,150,.55);border-radius:3px;padding:1px 4px;pointer-events:none;
   font-variant-numeric:tabular-nums;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.45)
 }
+/* piazzola senza numero su OSM: almeno il punto dove parcheggiare */
+.stand.dot{width:7px;height:7px;padding:0;border-radius:50%;background:rgba(55,224,196,.9);border:0}
 
 /* ------------------------------ viewer ----------------------------- */
 .viewer{position:fixed;inset:0;z-index:80;background:#04070c;display:flex;flex-direction:column}
@@ -371,7 +373,18 @@ body.embed .topbar{display:none}
 /* l'app disegna il pannello (chart, piano, volo, logbook): qui resta solo la mappa */
 body.embed .app{grid-template-rows:0 minmax(0,1fr) 0}
 body.embed .panel{display:none}
-body.embed .layers{transform:scale(.82);transform-origin:top left}
+/* nell'app le info di volo stanno nel pannello nativo, non sopra la mappa:
+   la mappa resta libera, i livelli si aprono da un tasto in basso. */
+body.embed .map-ui{display:none}
+body.embed .hud{display:none}
+body.embed.show-layers .map-ui{display:block;position:fixed;left:8px;top:8px;z-index:70;max-height:calc(100% - 16px);overflow:auto}
+.embed-layers{display:none}
+body.embed .embed-layers{
+  display:block;position:fixed;left:10px;bottom:12px;z-index:71;
+  background:rgba(8,20,32,.92);color:var(--txt);border:1px solid var(--line2);
+  border-radius:999px;padding:8px 12px;font-size:12px;font-weight:700
+}
+body.embed.show-layers .embed-layers{background:var(--acc);color:#04140f;border-color:var(--acc)}
 body.embed .toast{bottom:84px}
 
 /* ----------------------------- responsive -------------------------- */
