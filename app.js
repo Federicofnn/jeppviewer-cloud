@@ -314,6 +314,14 @@
           "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.8, 12, 4, 14, 8, 17, 16],
         },
       });
+    /* Il basemap scrive i numeri di pista con i due capi attaccati ("16L/34R"):
+       si spengono le sue etichette e restano solo le nostre, separate. */
+    (m.getStyle().layers || []).forEach((l) => {
+      if (l.type === "symbol" && l["source-layer"] === "aeroway" && !String(l.id).startsWith("apt-")) {
+        try { m.setLayoutProperty(l.id, "visibility", "none"); } catch (e) {}
+      }
+    });
+
     /* Numeri di pista scritti come sui cartelli: un'etichetta per ogni testata
        (16L, 16R, 34L, 34R), non "16L/34R" attaccati sulla stessa riga. Le
        testate arrivano da OpenStreetMap e le posiziona loadAirportLayout(). */
