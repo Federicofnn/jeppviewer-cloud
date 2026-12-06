@@ -287,21 +287,59 @@
 
     /* --- vista aeroporto (piste, raccordi, piazzali) come VATSIM Radar --- */
     const omt = omtSourceId();
+    /* Il basemap disegna la pista come una striscia bianca spessa (e i raccordi
+       sottili): si spengono le sue linee e resta il disegno nostro, grigio e
+       sottile come su VATSIM Radar, con i numeri rossi in grassetto. */
+    (m.getStyle().layers || []).forEach((l) => {
+      /* i layer aggiunti da noi (apt-…) restano come sono */
+      if (l["source-layer"] !== "aeroway" || String(l.id).startsWith("apt-")) return;
+      try {
+        if (l.type === "line" || l.type === "symbol") m.setLayoutProperty(l.id, "visibility", "none");
+        else if (l.type === "fill") {
+          m.setPaintProperty(l.id, "fill-color", "#2b3644");
+          m.setPaintProperty(l.id, "fill-opacity", 0.9);
+        }
+      } catch (e) {}
+    });
     if (!has("apt-apron"))
       m.addLayer({
-        id: "apt-apron", type: "fill", source: omt, "source-layer": "aeroway", minzoom: 12,
+        id: "apt-apron", type: "fill", source: omt, "source-layer": "aeroway", minzoom: 11.8,
         filter: ["==", ["get", "class"], "apron"],
-        paint: { "fill-color": "#1e2a3a", "fill-opacity": 0.88 },
+        paint: { "fill-color": "#26313e", "fill-opacity": 0.9 },
       });
-    if (!has("apt-taxiway"))
+    /* raccordi (taxiway): bordo scuro + linea chiara e spessa, così la rete di
+       rullaggio si legge subito su tutte le mappe, anche quella scura. */
+    if (!has("apt-taxiway-case"))
       m.addLayer({
-        id: "apt-taxiway", type: "line", source: omt, "source-layer": "aeroway", minzoom: 12.4,
+        id: "apt-taxiway-case", type: "line", source: omt, "source-layer": "aeroway", minzoom: 11.8,
         filter: ["==", ["get", "class"], "taxiway"],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-          "line-color": "#93a7c1",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.7, 14, 1.8, 17, 4.5],
-          "line-opacity": 0.9,
+          "line-color": "#050a11",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 11.8, 1.6, 14, 3.8, 17, 9.2],
+          "line-opacity": 0.8,
+        },
+      });
+    if (!has("apt-taxiway"))
+      m.addLayer({
+        id: "apt-taxiway", type: "line", source: omt, "source-layer": "aeroway", minzoom: 11.8,
+        filter: ["==", ["get", "class"], "taxiway"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#d3dfee",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 11.8, 1, 14, 2.8, 17, 6.8],
+          "line-opacity": 0.96,
+        },
+      });
+    if (!has("apt-runway-case"))
+      m.addLayer({
+        id: "apt-runway-case", type: "line", source: omt, "source-layer": "aeroway", minzoom: 10.4,
+        filter: ["==", ["get", "class"], "runway"],
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": "#202a37",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10.4, 2.4, 12, 4, 14, 7.2, 17, 11.6],
+          "line-opacity": 0.85,
         },
       });
     if (!has("apt-runway"))
@@ -310,8 +348,9 @@
         filter: ["==", ["get", "class"], "runway"],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-          "line-color": "#f6f9ff",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 10, 1.8, 12, 4, 14, 8, 17, 16],
+          "line-color": "#8d99aa",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10.4, 1.6, 12, 2.8, 14, 5, 17, 8.4],
+          "line-opacity": 0.95,
         },
       });
     /* Il basemap scrive i numeri di pista con i due capi attaccati ("16L/34R"):
@@ -331,27 +370,33 @@
         id: "apt-rwy-end", type: "symbol", source: "rwy-ends", minzoom: 11.4,
         layout: {
           "text-field": ["get", "ref"],
-          "text-font": ["Noto Sans Regular"],
-          "text-size": ["interpolate", ["linear"], ["zoom"], 11.4, 9, 14, 11.5, 17, 14],
+          "text-font": ["Noto Sans Bold"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 11.4, 9.5, 14, 11.5, 17, 14],
+          "text-letter-spacing": 0.02,
           "text-allow-overlap": true,
           "text-ignore-placement": true,
           "text-padding": 1,
         },
-        paint: { "text-color": "#ff7a59", "text-halo-color": "#05080f", "text-halo-width": 1.7 },
+        paint: {
+          "text-color": "#ff3b30",
+          "text-halo-color": "#05080f",
+          "text-halo-width": 1.9,
+          "text-halo-blur": 0.5,
+        },
       });
     /* Lettere dei raccordi (A, B, C…) dove OSM le ha, come sulla carta a terra. */
     if (!has("apt-taxi-lbl"))
       m.addLayer({
-        id: "apt-taxi-lbl", type: "symbol", source: omt, "source-layer": "aeroway", minzoom: 14.2,
+        id: "apt-taxi-lbl", type: "symbol", source: omt, "source-layer": "aeroway", minzoom: 13.6,
         filter: ["all", ["==", ["get", "class"], "taxiway"], ["has", "ref"]],
         layout: {
           "text-field": ["get", "ref"],
-          "text-font": ["Noto Sans Regular"],
-          "text-size": ["interpolate", ["linear"], ["zoom"], 14.2, 8.5, 17, 11],
+          "text-font": ["Noto Sans Bold"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 13.6, 9, 17, 12],
           "symbol-placement": "line",
           "text-padding": 6,
         },
-        paint: { "text-color": "#bdf5cf", "text-halo-color": "#05080f", "text-halo-width": 1.5 },
+        paint: { "text-color": "#e6f3d2", "text-halo-color": "#05080f", "text-halo-width": 1.7 },
       });
     if (!has("apt-name"))
       m.addLayer({
@@ -1931,9 +1976,59 @@
     return h + "</div></div>";
   }
 
+  /* ------------------------------ download ---------------------------- */
+  /* Setup → Download: sempre l'ultima versione pubblicata del tracker PC e
+     dell'app Android. I file stanno nel dataset (cartella app/) e il Worker
+     li serve con il nome giusto, così vale sia sul Worker sia su GitHub Pages. */
+  function fmtSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (!n) return "";
+    return n >= 1048576 ? (n / 1048576).toFixed(1).replace(".", ",") + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+  }
+
+  function dlMeta(d, extra) {
+    return [d && d.version ? "v" + d.version : "", fmtSize(d && d.size), extra].filter(Boolean).join(" · ");
+  }
+
+  function downloadCard() {
+    const d = S.downloads || {};
+    return (
+      '<div class="card dl-card"><div class="card-h"><h3>Download</h3><div class="sp"></div>' +
+      '<span class="pill live">ultima versione</span></div>' +
+      '<div class="dl-row"><span class="dl-ico">🖥</span><div class="dl-txt"><b>Tracker PC</b>' +
+      '<span id="dl-trk-meta">' + esc(dlMeta(d.tracker, "Windows · MSFS 2020/2024")) + "</span>" +
+      '<span class="dl-hint">Collega il simulatore: posizione, piano SimBrief e logbook.</span></div>' +
+      '<a class="btn primary dl-btn" id="dl-trk-a" href="' + esc(apiUrl("/api/download/tracker")) + '" download>Scarica</a></div>' +
+      '<div class="dl-row"><span class="dl-ico">📱</span><div class="dl-txt"><b>App Android</b>' +
+      '<span id="dl-app-meta">' + esc(dlMeta(d.app, "APK · Android 7+")) + "</span>" +
+      '<span class="dl-hint">Mappa live, traffico, meteo e logbook sul telefono.</span></div>' +
+      '<a class="btn primary dl-btn" id="dl-app-a" href="' + esc(apiUrl("/api/download/app")) + '" download>Scarica</a></div>' +
+      '<div class="small dl-note">Sempre l\'ultima versione pubblicata. L\'app si aggiorna anche da sola: Setup → Aggiornamenti.</div>' +
+      "</div>"
+    );
+  }
+
+  async function loadDownloads() {
+    if (!S.downloads) {
+      try {
+        const r = await api("/api/download/info");
+        S.downloads = { app: r.app || {}, tracker: r.tracker || {} };
+      } catch (e) {
+        S.downloads = { app: {}, tracker: {} };
+      }
+    }
+    if (S.tab !== "setup") return;
+    const d = S.downloads || {};
+    const am = $("#dl-app-meta"), tm = $("#dl-trk-meta");
+    if (am) am.textContent = dlMeta(d.app, "APK · Android 7+");
+    if (tm) tm.textContent = dlMeta(d.tracker, "Windows · MSFS 2020/2024");
+  }
+
   function tabSetup() {
+    const dl = downloadCard();
     if (!S.user) {
       return (
+        dl +
         '<div class="card"><div class="card-h"><h3>Account</h3></div>' +
         '<div class="empty">Accedi per token del tracker, impostazioni e logbook.</div>' +
         '<button class="btn primary full" data-login>Accedi / Registrati</button></div>' +
@@ -1942,6 +2037,7 @@
     }
     const st = S.settings || {};
     return (
+      dl +
       '<div class="card"><div class="card-h"><h3>Account</h3></div>' +
       '<div class="small">' + esc(S.user.email) + " · accesso permanente</div>" +
       '<div class="row" style="margin-top:8px"><span class="pill">' + (S.stats.flights || 0) + " voli</span></div></div>" +
@@ -2084,6 +2180,7 @@
       S.tab = tab.dataset.tab;
       S.flightDetail = null;
       renderPanel();
+      if (S.tab === "setup") loadDownloads();
       if (S.tab === "traffico") fetchAllTraffic();
       if (S.tab === "meteo") { renderMetarNear(); if (!S.metarNear.length) loadMetarBbox(); }
       return;
