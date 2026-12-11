@@ -620,10 +620,16 @@
       box.innerHTML = photoPlaceholder((a && a.name) || titleText);
       return;
     }
+    /* chi ha scattato, dove e la compagnia dell'aereo: si vede subito che la
+       foto è di quell'esemplare e non di un altro aereo */
+    const credit = ["© " + (p.photographer || "—"), p.source || "Planespotters.net", p.operator || (a && a.name)]
+      .filter(Boolean)
+      .map(esc)
+      .join(" · ");
     box.innerHTML =
       '<a class="ph-link" href="' + esc(p.link || "#") + '" target="_blank" rel="noopener">' +
       '<img src="' + esc(p.url) + '" alt="' + esc(titleText || "Aereo") + '" loading="lazy">' +
-      '<span class="ph-cred">© ' + esc(p.photographer || "—") + " · " + esc(p.source || "Planespotters.net") + "</span></a>";
+      '<span class="ph-cred">' + credit + "</span></a>";
     /* se l'archivio blocca l'immagine resta un riquadro pulito, mai un buco */
     const img = box.querySelector("img");
     if (img) img.onerror = () => { box.innerHTML = photoPlaceholder(titleText); };
@@ -633,7 +639,7 @@
     if (!f) return;
     const reg = (f.reg || "").trim();
     const key = reg ? "r:" + reg : "c:" + (f.callsign || "");
-    fetchPhoto(key, reg ? { reg: reg, type: f.aircraft } : { callsign: f.callsign, type: f.aircraft }).then((res) =>
+    fetchPhoto(key, { reg: reg, type: f.aircraft, callsign: f.callsign }).then((res) =>
       renderPhotoInto("lb-photo", res, ((f.aircraft || "") + " " + reg).trim())
     );
   }
@@ -644,7 +650,8 @@
     const reg = (S.plan && S.plan.reg) || f.reg || S.settings.reg || "";
     const key = reg ? "r:" + reg : "c:" + (f.callsign || "");
     const type = (S.plan && S.plan.aircraftType) || f.aircraft || "";
-    fetchPhoto(key, reg ? { reg: reg, type: type } : { callsign: f.callsign, type: type }).then((res) =>
+    const airline = (S.plan && S.plan.airline) || "";
+    fetchPhoto(key, { reg: reg, type: type, callsign: f.callsign, airline: airline }).then((res) =>
       renderPhotoInto("own-photo", res, (f.aircraft || "") + " " + (reg || ""))
     );
   }
@@ -1241,28 +1248,50 @@
     return m ? (Number(m[1]) * 60 + Number(m[2])) * 60 : 0;
   }
 
-  /* Progresso, tempo in volo e arrivo previsto: si ricalcolano a ogni
-     campione. La velocità effettiva è la GS reale (quindi il vento in pancia
-     o in faccia conta già); a terra si usa la media del piano SimBrief. */
+  /* Progresso, tempo in volo e arrivo previsto.
+     La distanza che resta si misura sempre dalla posizione dell'aereo alla
+     destinazione: così l'ETA non può andare a zero mentre sei ancora in
+     crociera (prima si usava la distanza percorsa, che va oltre il piano).
+     Il tempo include la discesa: gli ultimi NM si volano più piano. */
   function progressOf(f) {
     const plan = S.plan || {};
-    let total = Number(plan.distanceNm) || 0;
+    /* un piano vecchio non vale per un volo con un'altra destinazione */
+    const samePlan = !plan.dest || !f.arr || plan.dest === f.arr;
     const dep = S.apt[f.dep], arr = S.apt[f.arr];
-    if (!total && dep && arr) total = gcDist(dep.lat, dep.lon, arr.lat, arr.lon);
-    let done = Number(f.distance) || 0;
-    if (dep && isFinite(f.lat) && isFinite(f.lon)) {
-      done = Math.max(done, gcDist(dep.lat, dep.lon, f.lat, f.lon) * 0.98);
-    }
-    if (!total) total = Math.max(done, 1);
-    done = Math.min(done, total);
-    const rem = Math.max(0, total - done);
+    const destLat = samePlan && plan.destLat != null ? plan.destLat : arr ? arr.lat : null;
+    const destLon = samePlan && plan.destLon != null ? plan.destLon : arr ? arr.lon : null;
+    const depLat = samePlan && plan.originLat != null ? plan.originLat : dep ? dep.lat : null;
+    const depLon = samePlan && plan.originLon != null ? plan.originLon : dep ? dep.lon : null;
+    const havePos = isFinite(f.lat) && isFinite(f.lon) && (f.lat !== 0 || f.lon !== 0);
+
+    let total = samePlan ? Number(plan.distanceNm) || 0 : 0;
+    if (!total && depLat != null && destLat != null) total = gcDist(depLat, depLon, destLat, destLon) * 1.06;
+
+    let rem;
+    if (havePos && destLat != null) rem = gcDist(f.lat, f.lon, destLat, destLon);
+    else rem = Math.max(0, total - (Number(f.distance) || 0));
+    rem = Math.max(0, rem);
+    if (!total) total = (Number(f.distance) || 0) + rem;
+    total = Math.max(total, rem, 1);
+    const done = Math.max(0, total - rem);
     const pct = Math.max(0, Math.min(100, (done / total) * 100));
 
     const blockSec = parseClock(plan.blockTime);
-    const avgKt = blockSec > 0 && plan.distanceNm ? plan.distanceNm / (blockSec / 3600) : 0;
+    const avgKt = blockSec > 0 && total ? total / (blockSec / 3600) : 0;
     const gs = Number(f.gs) || 0;
-    const eff = gs >= 80 ? gs : avgKt || 440;
-    const eteSec = (rem / Math.max(60, eff)) * 3600;
+    const alt = Number(f.alt) || 0;
+    const airborne = gs >= 100;
+    const eff = gs >= 150 ? gs : avgKt || 430;
+
+    /* discesa: circa 3 NM ogni 1000 ft a 250 kt medi, più 3 min di avvicinamento */
+    let eteSec;
+    if (airborne) {
+      const descNm = Math.min(rem, Math.max(0, alt) / 1000 * 3);
+      const cruiseNm = Math.max(0, rem - descNm);
+      eteSec = (cruiseNm / Math.max(150, eff)) * 3600 + (descNm / 250) * 3600 + (rem > 5 ? 180 : 0);
+    } else {
+      eteSec = (rem / Math.max(120, avgKt || 430)) * 3600;
+    }
     const nowS = Math.floor(Date.now() / 1000);
     const startAt = f.takeoff_at || f.started_at || 0;
     const elapsed = startAt ? Math.max(0, nowS - startAt) : 0;
@@ -1367,6 +1396,7 @@
       const prevId = S.live.flight ? S.live.flight.id : null;
       S.live = { flight: r.flight || null, positions: r.positions || [] };
       const f = S.live.flight;
+      if (f) maybeRefreshPlan(f);
       if (f && (f.dep || f.arr)) {
         ensureAirports([f.dep, f.arr]).then(() => {
           setAirportMarks(S.live.flight);
@@ -1495,6 +1525,47 @@
       const b2 = $("[data-sb-load]");
       if (b2) { b2.disabled = false; b2.textContent = "Carica piano"; }
     }
+  }
+
+  /* Rilegge il piano attivo da SimBrief con un solo click (o da solo, quando
+     il volo è su un'altra destinazione). Non serve riscrivere lo username. */
+  let planTryAt = 0;
+  async function refreshPlan(silent) {
+    if (!S.user) return openAuth("login");
+    const user = ((S.settings && S.settings.simbrief) || "").trim().replace(/^@/, "");
+    if (!user) {
+      if (!silent) toast("Inserisci lo username SimBrief in Setup", "err");
+      return;
+    }
+    const btns = document.querySelectorAll("[data-sb-refresh], [data-sb-load]");
+    btns.forEach((b) => { b.disabled = true; });
+    try {
+      const r = await api("/api/plan", { method: "POST", body: { simbrief: user } });
+      S.plan = r.plan;
+      try { localStorage.setItem("jv_plan", JSON.stringify(r.plan)); } catch (e) {}
+      await ensureAirports([r.plan.origin, r.plan.dest]);
+      drawPlan();
+      setAirportMarks(S.live.flight);
+      renderPanel();
+      if (!silent) toast("Piano aggiornato: " + r.plan.origin + " → " + r.plan.dest, "ok");
+    } catch (e) {
+      if (!silent) toast(e.message, "err");
+    } finally {
+      document.querySelectorAll("[data-sb-refresh], [data-sb-load]").forEach((b) => { b.disabled = false; });
+    }
+  }
+
+  /* Il piano salvato è di un altro volo? Allora si rilegge da solo. */
+  function planIsStale(f) {
+    if (!S.user || !S.plan || !f || !f.arr || !S.plan.dest) return false;
+    return f.arr !== S.plan.dest || (!!f.dep && !!S.plan.origin && f.dep !== S.plan.origin);
+  }
+  function maybeRefreshPlan(f) {
+    if (!planIsStale(f)) return;
+    const now = Date.now();
+    if (now - planTryAt < 120000) return;
+    planTryAt = now;
+    refreshPlan(true);
   }
 
   /* Piano caricato in automatico all'avvio: così barra, ETA e rotta ci sono
@@ -1744,13 +1815,15 @@
     let html = "";
     if (!f) {
       html =
-        '<div class="card"><div class="card-h"><h3>Volo in diretta</h3><div class="sp"></div><span class="pill">in attesa</span></div>' +
+        '<div class="card"><div class="card-h"><h3>Volo in diretta</h3><div class="sp"></div>' +
+        '<button class="btn sm" data-sb-refresh title="Rileggi il piano da SimBrief">↻ Piano</button><span class="pill">in attesa</span></div>' +
         '<div class="empty">Nessun volo attivo. Avvia <b>tracker Fede.exe</b> sul PC con MSFS: appena l\'aereo si muove compare tutto qui.</div>' +
         '<button class="btn sm" data-refresh-live>Aggiorna ora</button></div>';
     } else {
       const pr = progressOf(f);
       html =
-        '<div class="card"><div class="card-h"><h3>Volo in diretta</h3><div class="sp"></div><span class="pill live">live</span></div>' +
+        '<div class="card"><div class="card-h"><h3>Volo in diretta</h3><div class="sp"></div>' +
+        '<button class="btn sm" data-sb-refresh title="Rileggi il piano da SimBrief">↻ Piano</button><span class="pill live">live</span></div>' +
         '<div class="flight-head"><span class="fh-icao">' + esc(f.dep || "????") + '</span><span class="fh-arrow">→</span><span class="fh-icao">' + esc(f.arr || "????") + "</span>" +
         '<div class="fh-right"><div class="fh-cs">' + esc(f.callsign || "—") + '</div><div class="fh-sub">' + esc((f.aircraft || "") + " " + (f.reg || "")) + "</div></div></div>" +
         '<div class="ph wide" id="own-photo"><div class="ph-load">foto…</div></div>' +
@@ -1848,7 +1921,8 @@
       '<div class="small" style="margin-top:7px">Genera prima il volo su simbrief.com.</div></div>';
     if (!p) return html + '<div class="card"><div class="empty">Nessun piano caricato.</div></div>';
     html +=
-      '<div class="card"><div class="card-h"><h3>Piano attivo</h3><div class="sp"></div><span class="pill">' + esc(p.callsign || "—") + "</span></div>" +
+      '<div class="card"><div class="card-h"><h3>Piano attivo</h3><div class="sp"></div>' +
+      '<button class="btn sm" data-sb-refresh>↻ Aggiorna</button><span class="pill">' + esc(p.callsign || "—") + "</span></div>" +
       '<div class="flight-head"><span class="fh-icao">' + esc(p.origin) + '</span><span class="fh-arrow">→</span><span class="fh-icao">' + esc(p.dest) + "</span>" +
       '<div class="fh-right"><div class="fh-sub">' + esc((p.aircraftType || "") + " " + (p.reg || "")) + '</div><div class="fh-sub">' + esc(p.alternate ? "ALTN " + p.alternate : "") + "</div></div></div>" +
       '<div class="small" style="margin-bottom:8px">' + esc((p.originName || "") + " → " + (p.destName || "")) + "</div>" +
@@ -2234,6 +2308,7 @@
       return searchAirports(v);
     }
     if (pick("[data-trf-refresh]")) return fetchTraffic();
+    if (pick("[data-sb-refresh]")) return refreshPlan();
     if (pick("[data-sb-load]")) return loadPlan();
     if (pick("[data-plan-fit]")) return fitPlan();
     if (pick("[data-save-settings]")) return saveSettings();

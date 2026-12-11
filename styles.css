@@ -52,7 +52,7 @@ a{color:var(--acc);text-decoration:none}
   border-bottom:1px solid var(--line);z-index:40
 }
 .brand{display:flex;align-items:center;gap:9px;cursor:pointer;flex:0 0 auto}
-.brand .bm{width:28px;height:28px;border-radius:9px;display:grid;place-items:center;font-size:15px;
+.brand .bm{width:28px;height:28px;border-radius:9px;display:block;object-fit:cover;font-size:15px;
   background:linear-gradient(150deg,#123a3a,#0c1c28);border:1px solid #1d4a49;color:var(--acc)}
 .brand .bt{font-size:15px;font-weight:700;letter-spacing:-.2px}
 .brand .bt em{color:var(--acc);font-style:normal;font-weight:800}
