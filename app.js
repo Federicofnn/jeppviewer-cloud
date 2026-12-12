@@ -594,7 +594,7 @@
   function photoPlaceholder(titleText) {
     return (
       '<div class="ph-none"><span class="ph-ico">✈</span><div><b>' + esc(titleText || "Aeromobile") +
-      '</b><span>foto non disponibile per questa registrazione</span></div></div>'
+      '</b><span>nessuna foto verificata di questo aereo</span></div></div>'
     );
   }
 
@@ -620,15 +620,19 @@
       box.innerHTML = photoPlaceholder((a && a.name) || titleText);
       return;
     }
-    /* chi ha scattato, dove e la compagnia dell'aereo: si vede subito che la
-       foto è di quell'esemplare e non di un altro aereo */
-    const credit = ["© " + (p.photographer || "—"), p.source || "Planespotters.net", p.operator || (a && a.name)]
-      .filter(Boolean)
-      .map(esc)
-      .join(" · ");
+    /* l'etichetta dice su cosa è stata verificata la foto: esemplare esatto,
+       oppure solo livrea e tipo. Il credito è sempre accanto all'immagine. */
+    const label = (res && res.matchLabel) || p.label || "";
+    const credit = p.credit
+      ? esc(p.credit)
+      : ["© " + (p.photographer || "—"), p.source || "Planespotters.net", p.operator || (a && a.name)]
+          .filter(Boolean)
+          .map(esc)
+          .join(" · ");
     box.innerHTML =
       '<a class="ph-link" href="' + esc(p.link || "#") + '" target="_blank" rel="noopener">' +
       '<img src="' + esc(p.url) + '" alt="' + esc(titleText || "Aereo") + '" loading="lazy">' +
+      (label ? '<span class="ph-tag">' + esc(label) + "</span>" : "") +
       '<span class="ph-cred">' + credit + "</span></a>";
     /* se l'archivio blocca l'immagine resta un riquadro pulito, mai un buco */
     const img = box.querySelector("img");
@@ -648,10 +652,12 @@
     const f = S.live.flight;
     if (!f || S.tab !== "volo" || !S.user) return;
     const reg = (S.plan && S.plan.reg) || f.reg || S.settings.reg || "";
-    const key = reg ? "r:" + reg : "c:" + (f.callsign || "");
     const type = (S.plan && S.plan.aircraftType) || f.aircraft || "";
     const airline = (S.plan && S.plan.airline) || "";
-    fetchPhoto(key, { reg: reg, type: type, callsign: f.callsign, airline: airline }).then((res) =>
+    const airlineName = (S.plan && S.plan.airlineName) || "";
+    const model = (S.plan && S.plan.aircraftName) || "";
+    const key = (reg ? "r:" + reg : "c:" + (f.callsign || "")) + "|" + type + "|" + airline;
+    fetchPhoto(key, { reg: reg, type: type, callsign: f.callsign, airline: airline, airlineName: airlineName, model: model }).then((res) =>
       renderPhotoInto("own-photo", res, (f.aircraft || "") + " " + (reg || ""))
     );
   }

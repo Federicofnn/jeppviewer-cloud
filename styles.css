@@ -294,6 +294,9 @@ input::placeholder{color:#4d5f78}
 .ph-link{display:block;position:relative}
 .ph-link img{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:contain;background:#0d1826}
 .ph-cred{position:absolute;right:5px;bottom:4px;font-size:8.5px;color:#d8e6f5;background:rgba(4,8,14,.62);
+  padding:1px 5px;border-radius:4px;letter-spacing:.2px;max-width:72%;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.ph-tag{position:absolute;left:5px;top:4px;font-size:8.5px;color:#eaf4ff;background:rgba(4,8,14,.62);
   padding:1px 5px;border-radius:4px;letter-spacing:.2px}
 .ph-none{display:flex;align-items:center;gap:8px;padding:8px}
 .ph-none img{width:26px;height:26px;object-fit:contain;border-radius:4px;background:#0d1826}
