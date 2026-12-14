@@ -288,7 +288,7 @@ input::placeholder{color:#4d5f78}
   font-family:ui-monospace,Consolas,monospace;word-break:break-word}
 
 /* ------------------------------ foto aereo ------------------------- */
-.ph{margin-top:8px;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#0a1220;min-height:34px}
+.ph{position:relative;margin-top:8px;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#0a1220;min-height:34px}
 .ph.wide{aspect-ratio:16/8}
 .ph .ph-load{font-size:10.5px;color:var(--dim);padding:8px}
 .ph-link{display:block;position:relative}
@@ -304,6 +304,14 @@ input::placeholder{color:#4d5f78}
   border:1px solid var(--line2);color:var(--acc);font-size:16px;flex:0 0 auto}
 .ph-none b{display:block;font-size:11px}
 .ph-none span{font-size:9.5px;color:var(--dim)}
+
+/* piccola icona per cercare di nuovo la foto dell'aereo */
+.ph-re{position:absolute;right:5px;top:4px;width:22px;height:22px;padding:0;display:grid;place-items:center;
+  border-radius:6px;border:1px solid var(--line2);background:rgba(4,8,14,.72);color:#d8e6f5;
+  font-size:12px;line-height:1;cursor:pointer}
+.ph-re:hover{color:var(--acc);border-color:var(--acc)}
+.ph-re.spin{animation:ph-spin .8s linear infinite}
+@keyframes ph-spin{to{transform:rotate(360deg)}}
 
 /* ------------------------ download (setup) ------------------------- */
 .dl-card .card-h .pill{font-size:9px;padding:2px 7px}

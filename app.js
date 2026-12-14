@@ -585,9 +585,11 @@
       (p.route ? '<div class="d-route-txt">' + esc(p.route) + '</div>' : "") +
       '<div class="ph" id="d-photo"><div class="ph-load">foto…</div></div>';
     S.map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(S.map.getZoom(), 6), duration: 700 });
-    fetchPhoto("p:" + p.callsign + ":" + (p.reg || ""), { reg: p.reg, callsign: p.callsign, type: p.ac }).then((res) =>
-      renderPhotoInto("d-photo", res, p.ac || p.callsign)
-    );
+    const pKey = "p:" + p.callsign + ":" + (p.reg || "");
+    const pParams = { reg: p.reg, callsign: p.callsign, type: p.ac };
+    const pTitle = p.ac || p.callsign;
+    const pReload = photoReloader("d-photo", pKey, pParams, pTitle);
+    fetchPhoto(pKey, pParams).then((res) => renderPhotoInto("d-photo", res, pTitle, pReload));
   }
 
   /* --------------------------- foto aereo ---------------------------- */
@@ -598,26 +600,54 @@
     );
   }
 
-  function fetchPhoto(key, params) {
+  function fetchPhoto(key, params, fresh) {
     if (!key) return Promise.resolve(null);
-    if (Object.prototype.hasOwnProperty.call(S.photos, key)) return Promise.resolve(S.photos[key]);
-    S.photos[key] = null;
+    if (!fresh && Object.prototype.hasOwnProperty.call(S.photos, key)) return Promise.resolve(S.photos[key]);
+    delete S.photos[key];
     const qs = new URLSearchParams();
     Object.keys(params || {}).forEach((k) => {
       if (params[k]) qs.set(k, params[k]);
     });
+    /* fresh: il server cerca di nuovo invece di usare la sua cache */
+    if (fresh) qs.set("fresh", "1");
     return api("/api/photo?" + qs.toString())
       .then((r) => { S.photos[key] = r; return r; })
       .catch(() => { S.photos[key] = null; return null; });
   }
 
-  function renderPhotoInto(id, res, titleText) {
+  /* stesso aereo, ricerca nuova: serve al pulsante di ricarica */
+  function photoReloader(id, key, params, titleText) {
+    function reload() {
+      fetchPhoto(key, params, true).then((res) => renderPhotoInto(id, res, titleText, reload));
+    }
+    return reload;
+  }
+
+  /* piccolo pulsante per cercare di nuovo la foto dell'aereo */
+  const PH_RELOAD =
+    '<button class="ph-re" type="button" title="Ricarica l\'immagine" aria-label="Ricarica l\'immagine">↻</button>';
+
+  function bindPhotoReload(box, onReload) {
+    if (!onReload) return;
+    const b = box.querySelector(".ph-re");
+    if (!b) return;
+    b.onclick = (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      b.classList.add("spin");
+      onReload();
+    };
+  }
+
+  function renderPhotoInto(id, res, titleText, onReload) {
     const box = document.getElementById(id);
     if (!box) return;
     const p = res && res.photo;
     const a = res && res.airline;
+    const btn = onReload ? PH_RELOAD : "";
     if (!p) {
-      box.innerHTML = photoPlaceholder((a && a.name) || titleText);
+      box.innerHTML = photoPlaceholder((a && a.name) || titleText) + btn;
+      bindPhotoReload(box, onReload);
       return;
     }
     /* l'etichetta dice su cosa è stata verificata la foto: esemplare esatto,
@@ -633,19 +663,26 @@
       '<a class="ph-link" href="' + esc(p.link || "#") + '" target="_blank" rel="noopener">' +
       '<img src="' + esc(p.url) + '" alt="' + esc(titleText || "Aereo") + '" loading="lazy">' +
       (label ? '<span class="ph-tag">' + esc(label) + "</span>" : "") +
-      '<span class="ph-cred">' + credit + "</span></a>";
+      '<span class="ph-cred">' + credit + "</span></a>" + btn;
     /* se l'archivio blocca l'immagine resta un riquadro pulito, mai un buco */
     const img = box.querySelector("img");
-    if (img) img.onerror = () => { box.innerHTML = photoPlaceholder(titleText); };
+    if (img) {
+      img.onerror = () => {
+        box.innerHTML = photoPlaceholder(titleText) + btn;
+        bindPhotoReload(box, onReload);
+      };
+    }
+    bindPhotoReload(box, onReload);
   }
 
   function loadFlightPhoto(f) {
     if (!f) return;
     const reg = (f.reg || "").trim();
     const key = reg ? "r:" + reg : "c:" + (f.callsign || "");
-    fetchPhoto(key, { reg: reg, type: f.aircraft, callsign: f.callsign }).then((res) =>
-      renderPhotoInto("lb-photo", res, ((f.aircraft || "") + " " + reg).trim())
-    );
+    const params = { reg: reg, type: f.aircraft, callsign: f.callsign };
+    const title = ((f.aircraft || "") + " " + reg).trim();
+    const reload = photoReloader("lb-photo", key, params, title);
+    fetchPhoto(key, params).then((res) => renderPhotoInto("lb-photo", res, title, reload));
   }
 
   function loadOwnPhoto() {
@@ -657,9 +694,10 @@
     const airlineName = (S.plan && S.plan.airlineName) || "";
     const model = (S.plan && S.plan.aircraftName) || "";
     const key = (reg ? "r:" + reg : "c:" + (f.callsign || "")) + "|" + type + "|" + airline;
-    fetchPhoto(key, { reg: reg, type: type, callsign: f.callsign, airline: airline, airlineName: airlineName, model: model }).then((res) =>
-      renderPhotoInto("own-photo", res, (f.aircraft || "") + " " + (reg || ""))
-    );
+    const params = { reg: reg, type: type, callsign: f.callsign, airline: airline, airlineName: airlineName, model: model };
+    const title = (f.aircraft || "") + " " + (reg || "");
+    const reload = photoReloader("own-photo", key, params, title);
+    fetchPhoto(key, params).then((res) => renderPhotoInto("own-photo", res, title, reload));
   }
 
   /* ------------------------ vista aeroporto -------------------------- */
