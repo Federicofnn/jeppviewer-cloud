@@ -156,6 +156,12 @@ input::placeholder{color:#4d5f78}
 .pill.ifr{color:#2a0505;background:var(--red);border-color:transparent}
 .pill.lifr{color:#f3e8ff;background:var(--purple);border-color:transparent}
 .pill.live{color:#9af7e5;border-color:#1c4f47;background:#08211d}
+.pill.src{color:#fde68a;border-color:#57451a;background:#241c08}
+.conn{border:1px solid rgba(148,163,184,.2);background:rgba(15,23,42,.4);border-radius:12px;padding:10px;margin-top:8px}
+.conn-h{display:flex;align-items:center;gap:8px;margin-bottom:5px}
+.conn-h .sp{flex:1}
+.conn label{margin-top:6px}
+.conn .row .btn{margin-top:0}
 .pill.vatsim{color:#9af7e5;border-color:#1c4f47;background:#08211d}
 .pill.ivao{color:#bcd7ff;border-color:#234a7a;background:#0a1728}
 .kv{display:grid;grid-template-columns:1fr 1fr;gap:6px}

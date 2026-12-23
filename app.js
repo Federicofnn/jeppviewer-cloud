@@ -67,6 +67,12 @@
     return n < 300 ? "#34d399" : n < 600 ? "#fbbf24" : "#f87171";
   };
   const one = (v, dec = 1) => (v == null || v === "" || !isFinite(v) ? "—" : Number(v).toFixed(dec));
+  const SRC_LABEL = { elevatex: "ElevateX", volanta: "Volanta", tracker: "Tracker PC" };
+  const srcName = (f) => (f && f.source && f.source !== "tracker" ? SRC_LABEL[f.source] || f.source : "");
+  const srcPill = (f) => {
+    const s = srcName(f);
+    return s ? '<span class="pill src">' + esc(s) + "</span>" : "";
+  };
 
   function toast(msg, kind = "") {
     const el = $("#toast");
@@ -96,6 +102,7 @@
     radarHost: "", radarFrames: [], radarIdx: 0, radarTimer: null,
     charts: null, chartsIcao: "", metarIcao: "", metarSel: null,
     logbook: [], flightDetail: null,
+    connections: [], connBusy: false, syncBusy: false, elevLink: null, elevTimer: null, connMsg: "", connVlUser: "",
     trfQuery: "", omniItems: [],
     authMode: "login", pendingEmail: "", devCode: "",
     timer: null, trfTimer: null, radarRefresh: null, metarDebounce: null,
@@ -1778,6 +1785,10 @@
     S.token = r.token;
     S.user = r.user;
     S.settings = r.settings || {};
+    S.connections = [];
+    S.connMsg = "";
+    stopElevatexPolling();
+    S.elevLink = null;
     try { localStorage.setItem("jv_token", r.token); } catch (e) {}
     S.devCode = "";
     closeAuth();
@@ -1791,6 +1802,10 @@
     try { await api("/api/logout", { method: "POST" }); } catch (e) {}
     S.token = "";
     S.user = null;
+    S.connections = [];
+    S.connMsg = "";
+    stopElevatexPolling();
+    S.elevLink = null;
     S.live = { flight: null, positions: [] };
     try { localStorage.removeItem("jv_token"); } catch (e) {}
     if (S.ownMarker) { S.ownMarker.remove(); S.ownMarker = null; }
@@ -1823,6 +1838,7 @@
       '</div><div class="pbody" id="pbody">' + tabBody() + "</div>";
     if (S.map) setTimeout(() => S.map.resize(), 30);
     if (S.tab === "logbook" && S.user && !S.logbook.length) loadLogbook();
+    if (S.tab === "setup" && S.user) loadConnections();
     if (S.tab === "volo") loadOwnPhoto();
     if (S.tab === "traffico") {
       renderTrafficList();
@@ -1861,13 +1877,13 @@
       html =
         '<div class="card"><div class="card-h"><h3>Volo in diretta</h3><div class="sp"></div>' +
         '<button class="btn sm" data-sb-refresh title="Rileggi il piano da SimBrief">↻ Piano</button><span class="pill">in attesa</span></div>' +
-        '<div class="empty">Nessun volo attivo. Avvia <b>tracker Fede.exe</b> sul PC con MSFS: appena l\'aereo si muove compare tutto qui.</div>' +
+        '<div class="empty">Nessun volo attivo. Avvia <b>tracker Fede.exe</b> sul PC con MSFS oppure apri <b>ElevateX</b> / <b>Volanta</b> (collegati in Setup): appena parte il volo compare tutto qui.</div>' +
         '<button class="btn sm" data-refresh-live>Aggiorna ora</button></div>';
     } else {
       const pr = progressOf(f);
       html =
         '<div class="card"><div class="card-h"><h3>Volo in diretta</h3><div class="sp"></div>' +
-        '<button class="btn sm" data-sb-refresh title="Rileggi il piano da SimBrief">↻ Piano</button><span class="pill live">live</span></div>' +
+        '<button class="btn sm" data-sb-refresh title="Rileggi il piano da SimBrief">↻ Piano</button>' + srcPill(f) + '<span class="pill live">live</span></div>' +
         '<div class="flight-head"><span class="fh-icao">' + esc(f.dep || "????") + '</span><span class="fh-arrow">→</span><span class="fh-icao">' + esc(f.arr || "????") + "</span>" +
         '<div class="fh-right"><div class="fh-cs">' + esc(f.callsign || "—") + '</div><div class="fh-sub">' + esc((f.aircraft || "") + " " + (f.reg || "")) + "</div></div></div>" +
         '<div class="ph wide" id="own-photo"><div class="ph-load">foto…</div></div>' +
@@ -2038,7 +2054,7 @@
         ? (f.landing_wind_dir != null ? String(Math.round(f.landing_wind_dir)).padStart(3, "0") + "° / " : "") + Math.round(f.landing_wind_kts) + " kt"
         : "—";
       return (
-        '<div class="card"><div class="card-h"><button class="btn sm" data-back-logbook>← Logbook</button><div class="sp"></div><span class="small">' + fmtDate(f.started_at) + "</span></div>" +
+        '<div class="card"><div class="card-h"><button class="btn sm" data-back-logbook>← Logbook</button><div class="sp"></div>' + srcPill(f) + '<span class="small">' + fmtDate(f.started_at) + "</span></div>" +
         '<div class="flight-head"><span class="fh-icao">' + esc(f.dep || "????") + '</span><span class="fh-arrow">→</span><span class="fh-icao">' + esc(f.arr || "????") + "</span>" +
         '<div class="fh-right"><div class="fh-cs">' + esc(f.callsign || "—") + '</div><div class="fh-sub">' + esc((f.aircraft || "") + " " + (f.reg || "")) + "</div></div></div>" +
 
@@ -2072,7 +2088,7 @@
         '<div class="row" style="margin-top:9px"><button class="btn sm" data-charts="' + esc(f.dep || "") + '">Chart ' + esc(f.dep || "EP") + "</button>" +
         '<button class="btn sm" data-charts="' + esc(f.arr || "") + '">Chart ' + esc(f.arr || "AR") + "</button>" +
         (f.ended_at ? "" : '<button class="btn sm" data-refresh-live>Aggiorna</button>') + "</div>" +
-        (f.end_reason && f.end_reason !== "manual" ? '<div class="small" style="margin-top:6px">Chiuso automaticamente (' + esc(f.end_reason) + ")</div>" : "") +
+        (f.end_reason && f.end_reason !== "manual" && f.end_reason !== "sync" ? '<div class="small" style="margin-top:6px">Chiuso automaticamente (' + esc(f.end_reason) + ")</div>" : "") +
         (f.notes ? '<div class="small" style="margin-top:6px">' + esc(f.notes) + "</div>" : "") +
         "</div>"
       );
@@ -2084,7 +2100,7 @@
         (f) =>
           '<button class="ri" data-flight="' + esc(f.id) + '"><span class="ri-id">' + esc((f.dep || "????") + "→" + (f.arr || "????")) + "</span>" +
           '<span class="ri-main"><span class="ri-t">' + esc(f.callsign || "—") + " · " + esc(f.aircraft || "") + "</span>" +
-          '<span class="ri-s">' + fmtDate(f.started_at) + " · " + (f.ended_at ? fmtDur(f.ended_at - f.started_at) : "in corso") +
+          '<span class="ri-s">' + (srcName(f) ? srcName(f) + " · " : "") + fmtDate(f.started_at) + " · " + (f.ended_at ? fmtDur(f.ended_at - f.started_at) : "in corso") +
           " · " + Math.round(f.distance || 0) + " NM" +
           (f.max_alt ? " · " + num(f.max_alt) + " ft" : "") + "</span></span>" +
           '<span class="ri-r" style="color:' + fpmColor(f.landing_fpm) + '">' +
@@ -2159,6 +2175,7 @@
       '<div class="card"><div class="card-h"><h3>Account</h3></div>' +
       '<div class="small">' + esc(S.user.email) + " · accesso permanente</div>" +
       '<div class="row" style="margin-top:8px"><span class="pill">' + (S.stats.flights || 0) + " voli</span></div></div>" +
+      connectionsCard() +
       '<div class="card"><div class="card-h"><h3>Impostazioni</h3></div>' +
       '<label>Username SimBrief</label><input id="pf-sb" value="' + esc(st.simbrief || "") + '" placeholder="es. federico">' +
       '<label>Callsign</label><input id="pf-cs" value="' + esc(st.callsign || "") + '" placeholder="es. ITA123">' +
@@ -2200,6 +2217,226 @@
         '<div class="small" style="margin-top:8px">Token (mostrato una sola volta):</div><div class="codebox">' + esc(r.token) + "</div>" +
         '<div style="height:6px"></div><button class="btn sm full" data-copy-token="' + esc(r.token) + '">Copia token</button>';
     } catch (e) {
+      toast(e.message, "err");
+    }
+  }
+
+  /* --------------------- account collegati (ElevateX/Volanta) --------------- */
+  function connSyncLine(c) {
+    const when = c.lastSync
+      ? new Date(c.lastSync * 1000).toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+      : "mai";
+    return "Ultimo import: " + when + (c.lastError ? ' · <span style="color:var(--red)">' + esc(c.lastError) + "</span>" : "");
+  }
+
+  function connectionsCard() {
+    if (!S.user) return "";
+    const list = S.connections || [];
+    const by = {};
+    for (const c of list) by[c.provider] = c;
+    const ex = by.elevatex || { provider: "elevatex", linked: false };
+    const vl = by.volanta || { provider: "volanta", linked: false };
+    const anyLinked = ex.linked || vl.linked;
+    let h =
+      '<div class="card" id="conn-box"><div class="card-h"><h3>Account collegati</h3><div class="sp"></div>' +
+      (anyLinked
+        ? '<button class="btn sm" data-sync-all' + (S.syncBusy ? " disabled" : "") + ">" + (S.syncBusy ? "Sincronizzo…" : "↻ Sincronizza ora") + "</button>"
+        : "") +
+      "</div>" +
+      '<div class="small" style="margin-bottom:4px">Collega ElevateX e Volanta: i voli vengono importati da soli nel logbook. Se apri una delle due app, il volo compare anche in diretta.</div>';
+
+    /* ElevateX */
+    h +=
+      '<div class="conn"><div class="conn-h"><b>ElevateX</b><div class="sp"></div>' +
+      (ex.linked ? '<span class="pill live">collegato</span>' : '<span class="pill">non collegato</span>') +
+      "</div>";
+    if (ex.linked) {
+      h +=
+        '<div class="small">Account <b>' + esc(ex.username || "—") + "</b><br>" + connSyncLine(ex) + "</div>" +
+        '<div class="row" style="margin-top:7px"><button class="btn sm" data-conn-disconnect="elevatex">Scollega</button></div>';
+    } else if (S.elevLink) {
+      const l = S.elevLink;
+      h +=
+        '<div class="small">1. Apri il link e autorizza con il tuo account ElevateX.<br>2. Codice: <b style="letter-spacing:2px;color:var(--acc)">' +
+        esc(l.userCode || "") + "</b></div>" +
+        '<a class="btn primary full" style="margin-top:7px" href="' + esc(l.verificationUriComplete) + '" target="_blank" rel="noopener">Apri ElevateX e autorizza ↗</a>' +
+        '<div class="small" id="conn-elv-status" style="margin-top:6px">In attesa di conferma…</div>' +
+        '<div class="row" style="margin-top:7px"><button class="btn sm" data-conn-cancel>Annulla</button></div>';
+    } else {
+      h +=
+        '<div class="small">Accedi con il tuo account ElevateX: si apre la pagina ufficiale di autorizzazione.</div>' +
+        '<button class="btn primary full" style="margin-top:7px" data-conn-elevatex' + (S.connBusy ? " disabled" : "") + ">Collega ElevateX</button>";
+    }
+    h += "</div>";
+
+    /* Volanta */
+    h +=
+      '<div class="conn"><div class="conn-h"><b>Volanta</b><div class="sp"></div>' +
+      (vl.linked ? '<span class="pill live">collegato</span>' : '<span class="pill">non collegato</span>') +
+      "</div>";
+    if (vl.linked) {
+      h +=
+        '<div class="small">Account <b>' + esc(vl.username || "—") + "</b><br>" + connSyncLine(vl) + "</div>" +
+        '<div class="row" style="margin-top:7px"><button class="btn sm" data-conn-disconnect="volanta">Scollega</button></div>';
+    } else {
+      h +=
+        '<label>Username Volanta</label><input id="conn-vl-user" autocomplete="username" placeholder="username" value="' + esc(S.connVlUser || "") + '">' +
+        '<label>Password</label><input id="conn-vl-pass" type="password" autocomplete="current-password" placeholder="password">' +
+        '<label>Codice 2FA (solo se attivo)</label><input id="conn-vl-2fa" inputmode="numeric" autocomplete="one-time-code" placeholder="facoltativo">' +
+        '<button class="btn primary full" style="margin-top:8px" data-conn-volanta' + (S.connBusy ? " disabled" : "") + ">Collega Volanta</button>" +
+        '<div class="small" style="margin-top:6px">La password non viene salvata: resta solo il token di sessione.</div>';
+    }
+    h += "</div>";
+    if (S.connMsg) h += '<div class="small" style="margin-top:7px">' + esc(S.connMsg) + "</div>";
+    return h + "</div>";
+  }
+
+  function renderConn() {
+    const box = $("#conn-box");
+    if (box) box.outerHTML = connectionsCard();
+  }
+
+  async function loadConnections() {
+    if (!S.user) { S.connections = []; return; }
+    try {
+      const r = await api("/api/connections");
+      S.connections = r.connections || [];
+    } catch (e) { /* tengo le ultime conosciute */ }
+    renderConn();
+  }
+
+  function stopElevatexPolling() {
+    if (S.elevTimer) { clearInterval(S.elevTimer); S.elevTimer = null; }
+  }
+
+  async function startElevatex() {
+    if (S.connBusy) return;
+    S.connBusy = true;
+    S.connMsg = "";
+    S.connVlUser = (($("#conn-vl-user") || {}).value || S.connVlUser || "").trim();
+    renderConn();
+    try {
+      const r = await api("/api/connections/elevatex/start", { method: "POST" });
+      S.elevLink = r;
+      S.connBusy = false;
+      renderConn();
+      startElevatexPolling(r.interval || 5, r.expiresIn || 300);
+    } catch (e) {
+      S.connBusy = false;
+      S.connMsg = e.message;
+      renderConn();
+      toast(e.message, "err");
+    }
+  }
+
+  function startElevatexPolling(interval, expiresIn) {
+    stopElevatexPolling();
+    const started = Date.now();
+    const ms = Math.max(5, Number(interval) || 5) * 1000;
+    S.elevTimer = setInterval(async () => {
+      if (!S.elevLink) { stopElevatexPolling(); return; }
+      if (Date.now() - started > (Number(expiresIn) || 300) * 1000) {
+        stopElevatexPolling();
+        S.elevLink = null;
+        S.connMsg = "Codice scaduto: riprova";
+        renderConn();
+        return;
+      }
+      const code = S.elevLink.deviceCode;
+      try {
+        const r = await api("/api/connections/elevatex/poll", { method: "POST", body: { deviceCode: code } });
+        if (r.pending) return;
+        stopElevatexPolling();
+        S.elevLink = null;
+        S.connBusy = false;
+        S.connMsg = "";
+        await loadConnections();
+        S.logbook = [];
+        toast("ElevateX collegato" + (r.username ? ": " + r.username : ""), "ok");
+        pollLive();
+      } catch (e) {
+        stopElevatexPolling();
+        S.elevLink = null;
+        S.connMsg = e.message;
+        renderConn();
+        toast(e.message, "err");
+      }
+    }, ms);
+  }
+
+  async function connectVolanta() {
+    if (S.connBusy) return;
+    const username = (($("#conn-vl-user") || {}).value || "").trim();
+    const password = ($("#conn-vl-pass") || {}).value || "";
+    const twoFactorCode = (($("#conn-vl-2fa") || {}).value || "").trim();
+    if (!username || !password) return toast("Inserisci username e password di Volanta", "err");
+    S.connVlUser = username;
+    S.connBusy = true;
+    S.connMsg = "";
+    renderConn();
+    try {
+      const r = await api("/api/connections/volanta", { method: "POST", body: { username, password, twoFactorCode } });
+      S.connBusy = false;
+      if (r.needs2fa) {
+        S.connMsg = "Volanta chiede il codice 2FA: inseriscilo e premi di nuovo Collega Volanta.";
+        renderConn();
+        return;
+      }
+      S.connMsg = "";
+      await loadConnections();
+      S.logbook = [];
+      toast("Volanta collegato" + (r.username ? ": " + r.username : ""), "ok");
+      pollLive();
+    } catch (e) {
+      S.connBusy = false;
+      S.connMsg = e.message;
+      renderConn();
+      toast(e.message, "err");
+    }
+  }
+
+  async function disconnectProvider(provider) {
+    const label = SRC_LABEL[provider] || provider;
+    if (!confirm("Scollegare " + label + "? I voli già importati restano nel logbook.")) return;
+    try {
+      const r = await api("/api/connections/disconnect", { method: "POST", body: { provider } });
+      S.connections = r.connections || [];
+      if (provider === "elevatex") { stopElevatexPolling(); S.elevLink = null; }
+      S.connMsg = "";
+      renderConn();
+      toast(label + " scollegato", "ok");
+      pollLive();
+    } catch (e) {
+      S.connMsg = e.message;
+      renderConn();
+      toast(e.message, "err");
+    }
+  }
+
+  async function syncNow() {
+    if (S.syncBusy) return;
+    S.syncBusy = true;
+    S.connMsg = "";
+    renderConn();
+    try {
+      const r = await api("/api/sync", { method: "POST" });
+      S.connections = r.connections || S.connections;
+      S.logbook = [];
+      S.syncBusy = false;
+      const res = r.results || [];
+      const errs = res.filter((x) => !x.ok);
+      const ok = res.filter((x) => x.ok);
+      S.connMsg = errs.length
+        ? "Sincronizzato con errori: " + errs.map((x) => x.label + " (" + x.error + ")").join("; ")
+        : "Voli importati: " + ok.map((x) => x.label + " (" + x.flights + ")").join(", ");
+      renderConn();
+      if (S.tab === "logbook") loadLogbook();
+      pollLive();
+      toast(errs.length ? "Sincronizzato con errori" : "Voli aggiornati", errs.length ? "err" : "ok");
+    } catch (e) {
+      S.syncBusy = false;
+      S.connMsg = e.message;
+      renderConn();
       toast(e.message, "err");
     }
   }
@@ -2298,7 +2535,7 @@
       S.tab = tab.dataset.tab;
       S.flightDetail = null;
       renderPanel();
-      if (S.tab === "setup") loadDownloads();
+      if (S.tab === "setup") { loadDownloads(); loadConnections(); }
       if (S.tab === "traffico") fetchAllTraffic();
       if (S.tab === "meteo") { renderMetarNear(); if (!S.metarNear.length) loadMetarBbox(); }
       return;
@@ -2355,6 +2592,12 @@
     if (pick("[data-sb-refresh]")) return refreshPlan();
     if (pick("[data-sb-load]")) return loadPlan();
     if (pick("[data-plan-fit]")) return fitPlan();
+    if (pick("[data-conn-elevatex]")) return startElevatex();
+    if (pick("[data-conn-cancel]")) { stopElevatexPolling(); S.elevLink = null; S.connBusy = false; S.connMsg = ""; renderConn(); return; }
+    if (pick("[data-conn-volanta]")) return connectVolanta();
+    const cdisc = pick("[data-conn-disconnect]");
+    if (cdisc) return disconnectProvider(cdisc.dataset.connDisconnect);
+    if (pick("[data-sync-all]")) return syncNow();
     if (pick("[data-save-settings]")) return saveSettings();
     if (pick("[data-token]")) return makeToken();
     const cp = pick("[data-copy-token]");
