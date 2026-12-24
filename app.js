@@ -93,17 +93,17 @@
     apt: {},            // icao -> {id,lat,lon,name}
     aptKey: "", aptMarks: [],
     base: localStorage.getItem("jv_base") || "dark",
-    show: Object.assign({ vatsim: true, ivao: true, route: true, gates: true, radar: false, metar: false },
+    show: Object.assign({ vatsim: true, ivao: true, atc: true, route: true, gates: true, radar: false, metar: false },
       JSON.parse(localStorage.getItem("jv_show") || "{}")),
     map: null, mapReady: false, follow: false, fitted: false, ownMarker: null,
-    vatsim: [], vatsimAt: 0, ivao: [], ivaoAt: 0,
+    vatsim: [], vatsimAt: 0, ivao: [], ivaoAt: 0, atc: [], atcAt: 0,
     metarNear: [], photos: {}, aptIcao: "", aptKeyCard: "", aptClosed: "",
     aptLayout: {}, aptLayoutKey: "", standMarkers: [], layoutTimer: null,
     radarHost: "", radarFrames: [], radarIdx: 0, radarTimer: null,
     charts: null, chartsIcao: "", metarIcao: "", metarSel: null,
     logbook: [], flightDetail: null,
     connections: [], connBusy: false, syncBusy: false, elevLink: null, elevTimer: null, connMsg: "", connVlUser: "",
-    trfQuery: "", omniItems: [],
+    trfQuery: "", atcQuery: "", atcType: "", omniItems: [],
     authMode: "login", pendingEmail: "", devCode: "",
     timer: null, trfTimer: null, radarRefresh: null, metarDebounce: null,
   };
@@ -120,6 +120,7 @@
   };
   const OVERLAYS = [
     { id: "vatsim", label: "Traffico VATSIM", icon: "✈" },
+    { id: "atc",    label: "Controllori VATSIM", icon: "🎧" },
     { id: "ivao",   label: "Traffico IVAO",   icon: "🛫" },
     { id: "route",  label: "Rotta pianificata", icon: "🧭" },
     { id: "gates",  label: "Gate e piste",    icon: "🅿" },
@@ -129,6 +130,23 @@
 
   /* Tutti gli aerei delle due reti (VATSIM + IVAO) in un'unica lista. */
   const allPilots = () => S.vatsim.concat(S.ivao);
+
+  /* Controllori VATSIM: ruoli, colori sulla mappa, rating. */
+  const ATC_TYPES = {
+    TWR: { label: "Torre (Tower)", color: "#fb923c" },
+    APP: { label: "Avvicinamento (Approach / Radar)", color: "#38bdf8" },
+    DEP: { label: "Partenze (Departure)", color: "#22d3ee" },
+    CTR: { label: "Area (Center / Radar)", color: "#34d399" },
+    GND: { label: "Ground (rullaggio)", color: "#94a3b8" },
+    DEL: { label: "Delivery (consegna autorizzazioni)", color: "#a78bfa" },
+    FSS: { label: "FSS (servizio informazioni volo)", color: "#fbbf24" },
+    ATIS: { label: "ATIS (informazioni aeroporto)", color: "#f472b6" },
+    OTHER: { label: "Altro", color: "#cbd5e1" },
+  };
+  const ATC_ORDER = ["TWR", "APP", "DEP", "CTR", "GND", "DEL", "FSS", "ATIS", "OTHER"];
+  const ATC_RATINGS = { 0: "SUS", 1: "OBS", 2: "S1", 3: "S2", 4: "S3", 5: "C1", 6: "C2", 7: "C3", 8: "I1", 9: "I2", 10: "I3", 11: "SUP", 12: "ADM" };
+  const atcType = (c) => ATC_TYPES[(c && c.type) || "OTHER"] || ATC_TYPES.OTHER;
+  const allAtc = () => S.atc || [];
 
   function styleFor(key) {
     const b = BASES[key] || BASES.dark;
@@ -171,14 +189,22 @@
       const f = e.features && e.features[0];
       if (f) showPilotDetail(f.properties.cs);
     });
+    m.on("click", "vatc-layer", (e) => {
+      const f = e.features && e.features[0];
+      if (f) showAtcDetail(f.properties.cs);
+    });
+    m.on("click", "vatc-labels", (e) => {
+      const f = e.features && e.features[0];
+      if (f) showAtcDetail(f.properties.cs);
+    });
     m.on("click", "metar-dots", (e) => {
       const f = e.features && e.features[0];
       if (f) openMeteo(f.properties.id);
     });
-    ["vatsim-layer", "ivao-layer", "metar-dots"].forEach((id) =>
+    ["vatsim-layer", "ivao-layer", "vatc-layer", "vatc-labels", "metar-dots"].forEach((id) =>
       m.on("mouseenter", id, () => (m.getCanvas().style.cursor = "pointer"))
     );
-    ["vatsim-layer", "ivao-layer", "metar-dots"].forEach((id) =>
+    ["vatsim-layer", "ivao-layer", "vatc-layer", "vatc-labels", "metar-dots"].forEach((id) =>
       m.on("mouseleave", id, () => (m.getCanvas().style.cursor = ""))
     );
   }
@@ -236,6 +262,34 @@
         id: "plan-route-line", type: "line", source: "plan-route",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": "#8b9dff", "line-width": 1.8, "line-opacity": 0.85, "line-dasharray": [2.5, 2.5] },
+      });
+
+    /* controllori VATSIM: pallino colorato per ruolo + etichetta con frequenza */
+    if (!m.getSource("vatc")) m.addSource("vatc", { type: "geojson", data: empty });
+    if (!has("vatc-layer"))
+      m.addLayer({
+        id: "vatc-layer", type: "circle", source: "vatc",
+        paint: {
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 2, 3, 5, 5.5, 9, 8],
+          "circle-color": ["get", "color"],
+          "circle-stroke-width": 1.4,
+          "circle-stroke-color": "#05080f",
+          "circle-opacity": 0.95,
+        },
+      });
+    if (!has("vatc-labels"))
+      m.addLayer({
+        id: "vatc-labels", type: "symbol", source: "vatc", minzoom: 4.2,
+        layout: {
+          "text-field": ["get", "txt"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 10,
+          "text-offset": [0, 1.1],
+          "text-anchor": "top",
+          "text-allow-overlap": false,
+          "text-optional": true,
+        },
+        paint: { "text-color": "#e8f3ff", "text-halo-color": "#05080f", "text-halo-width": 1.5 },
       });
 
     if (!m.getSource("vatsim")) m.addSource("vatsim", { type: "geojson", data: empty });
@@ -474,6 +528,10 @@
       if (S.show.vatsim) fetchTraffic();
       else if (S.map && S.map.getSource("vatsim")) S.map.getSource("vatsim").setData({ type: "FeatureCollection", features: [] });
     }
+    if (id === "atc") {
+      if (S.show.atc && !allAtc().length) fetchTraffic();
+      else drawAtc();
+    }
     if (id === "ivao") {
       if (S.show.ivao) fetchIvao();
       else if (S.map && S.map.getSource("ivao")) S.map.getSource("ivao").setData({ type: "FeatureCollection", features: [] });
@@ -525,6 +583,25 @@
     if (!S.map || !S.mapReady) return;
     drawNet("vatsim", S.vatsim);
     drawNet("ivao", S.ivao);
+    drawAtc();
+  }
+
+  function drawAtc() {
+    if (!S.map || !S.mapReady) return;
+    const src = S.map.getSource("vatc");
+    if (!src) return;
+    const feats = [];
+    if (S.show.atc) {
+      for (const c of allAtc()) {
+        if (!isFinite(c.lat) || !isFinite(c.lon)) continue;
+        feats.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [c.lon, c.lat] },
+          properties: { cs: c.callsign, color: atcType(c).color, txt: c.callsign + "\n" + c.freq },
+        });
+      }
+    }
+    src.setData({ type: "FeatureCollection", features: feats });
   }
 
   function drawNet(source, list) {
@@ -546,10 +623,12 @@
     try {
       const r = await api("/api/vatsim");
       S.vatsim = r.pilots || [];
+      S.atc = r.controllers || [];
       S.vatsimAt = r.updated || 0;
+      S.atcAt = S.vatsimAt;
       drawTraffic();
       updateTopbar();
-      if (S.tab === "traffico") renderTrafficList();
+      if (S.tab === "traffico") { renderTrafficList(); renderAtcList(); }
     } catch (e) {
       /* rete non raggiungibile: nessun allarme */
     }
@@ -569,7 +648,7 @@
   }
 
   function fetchAllTraffic() {
-    if (S.show.vatsim || S.tab === "traffico") fetchTraffic();
+    if (S.show.vatsim || S.show.atc || S.tab === "traffico") fetchTraffic();
     if (S.show.ivao || S.tab === "traffico") fetchIvao();
   }
 
@@ -597,6 +676,35 @@
     const pTitle = p.ac || p.callsign;
     const pReload = photoReloader("d-photo", pKey, pParams, pTitle);
     fetchPhoto(pKey, pParams).then((res) => renderPhotoInto("d-photo", res, pTitle, pReload));
+  }
+
+  function showAtcDetail(cs) {
+    const c = allAtc().find((x) => x.callsign === cs);
+    if (!c) return;
+    const t = atcType(c);
+    const el = $("#detail");
+    if (!el) return;
+    el.classList.remove("hidden");
+    const lines = (c.atis || []).join(" ");
+    const online = c.logon ? Math.max(0, Math.floor(Date.now() / 1000) - c.logon) : null;
+    const rating = c.rating != null ? ATC_RATINGS[c.rating] || String(c.rating) : "";
+    el.innerHTML =
+      '<div class="d-top"><span class="d-cs">' + esc(c.callsign) + '</span>' +
+      '<span class="pill" style="color:' + t.color + ';border-color:' + t.color + '66">' + esc(t.label) + '</span>' +
+      '<button class="d-x" data-close-detail>✕</button></div>' +
+      '<div class="d-route"><span class="atc-freq">' + esc(c.freq) + ' MHz</span><span class="dim">·</span><span>' + esc(c.airport || t.label) + '</span></div>' +
+      (c.name ? '<div class="d-row"><span>Controllore</span><b>' + esc(c.name) + '</b></div>' : '') +
+      '<div class="d-row"><span>Frequenza</span><b>' + esc(c.freq) + ' MHz</b></div>' +
+      '<div class="d-row"><span>Tipo</span><b>' + esc(t.label) + '</b></div>' +
+      (rating ? '<div class="d-row"><span>Rating</span><b>' + esc(rating) + '</b></div>' : '') +
+      (c.visualRange ? '<div class="d-row"><span>Raggio visivo</span><b>' + num(c.visualRange) + ' NM</b></div>' : '') +
+      (online != null ? '<div class="d-row"><span>Online da</span><b>' + fmtDur(online) + '</b></div>' : '') +
+      (c.atisCode ? '<div class="d-row"><span>ATIS</span><b>' + esc(c.atisCode) + '</b></div>' : '') +
+      (lines ? '<div class="sec">ATIS / informazioni</div><div class="raw route">' + esc(lines) + '</div>' : '') +
+      (!isFinite(c.lat) || !isFinite(c.lon) ? '<div class="small" style="margin-top:6px">Posizione sulla mappa non disponibile per questo settore.</div>' : '');
+    if (isFinite(c.lat) && isFinite(c.lon) && S.map) {
+      S.map.easeTo({ center: [c.lon, c.lat], zoom: Math.max(S.map.getZoom(), 7), duration: 700 });
+    }
   }
 
   /* --------------------------- foto aereo ---------------------------- */
@@ -1075,6 +1183,13 @@
     if (!p) return;
     if (S.tab !== "traffico") { S.tab = "traffico"; renderPanel(); }
     showPilotDetail(cs);
+  }
+
+  function focusAtc(cs) {
+    const c = allAtc().find((x) => x.callsign === cs);
+    if (!c) return;
+    if (S.tab !== "traffico") { S.tab = "traffico"; renderPanel(); }
+    showAtcDetail(cs);
   }
 
   /* -------------------------------- meteo ------------------------------ */
@@ -1846,7 +1961,8 @@
     if (S.tab === "volo") loadOwnPhoto();
     if (S.tab === "traffico") {
       renderTrafficList();
-      if (!allPilots().length) fetchAllTraffic();
+      renderAtcList();
+      if (!allPilots().length || !allAtc().length) fetchAllTraffic();
     }
     if (S.tab === "meteo") {
       renderMetarNear();
@@ -1922,13 +2038,75 @@
   }
 
   function tabTraffico() {
+    const types = {};
+    for (const c of allAtc()) types[c.type || "OTHER"] = (types[c.type || "OTHER"] || 0) + 1;
+    const chips =
+      '<button class="' + (S.atcType ? "" : "on") + '" data-atc-type="">Tutti · ' + allAtc().length + '</button>' +
+      ATC_ORDER.filter((t) => types[t])
+        .map(
+          (t) => '<button class="' + (S.atcType === t ? "on" : "") + '" data-atc-type="' + t + '">' + esc(ATC_TYPES[t].label.split(" (")[0]) + " · " + types[t] + "</button>"
+        )
+        .join("");
     return (
+      '<div class="card"><div class="card-h"><h3>Controllori VATSIM</h3><div class="sp"></div><span class="small" id="atc-count">' +
+      (allAtc().length ? allAtc().length + " in servizio" : "carico…") + "</span></div>" +
+      '<div class="field"><input id="atc-q" placeholder="Filtra controllore, frequenza, aeroporto" value="' + esc(S.atcQuery) + '">' +
+      '<button class="btn sm" data-atc-refresh title="Aggiorna">↻</button></div>' +
+      '<div class="atc-chips" id="atc-chips">' + chips + "</div>" +
+      '<div class="small" style="margin-top:6px">Tower, Approach e Radar, Center, Ground, Delivery, FSS e ATIS. I puntini sulla mappa sono colorati per ruolo: tocca un puntino o una riga per frequenza e dettagli.</div></div>' +
+      '<div class="list" id="atc-list"></div>' +
       '<div class="card"><div class="card-h"><h3>Traffico VATSIM + IVAO</h3><div class="sp"></div><span class="small" id="trf-count">' +
       (allPilots().length ? S.vatsim.length + " VATSIM · " + S.ivao.length + " IVAO" : "carico…") + "</span></div>" +
       '<div class="field"><input id="trf-q" placeholder="Filtra callsign, partenza, arrivo" value="' + esc(S.trfQuery) + '">' +
       '<button class="btn sm" data-trf-refresh>↻</button></div></div>' +
       '<div class="list" id="trf-list"></div>'
     );
+  }
+
+  function renderAtcList() {
+    const box = $("#atc-list");
+    if (!box) return;
+    const q = (S.atcQuery || "").toUpperCase().trim();
+    const rows = allAtc()
+      .filter((c) => !S.atcType || (c.type || "OTHER") === S.atcType)
+      .filter((c) => {
+        if (!q) return true;
+        const hay = [c.callsign, c.freq, c.name, c.airport, atcType(c).label, c.atisCode, (c.atis || []).join(" ")]
+          .join(" ")
+          .toUpperCase();
+        return hay.includes(q);
+      })
+      .sort((a, b) => {
+        const oa = ATC_ORDER.indexOf(a.type || "OTHER"), ob = ATC_ORDER.indexOf(b.type || "OTHER");
+        return oa - ob || String(a.callsign).localeCompare(String(b.callsign));
+      });
+    const cnt = $("#atc-count");
+    if (cnt) cnt.textContent = rows.length + (rows.length === allAtc().length ? " in servizio" : " di " + allAtc().length);
+    const chips = $("#atc-chips");
+    if (chips) {
+      $$("[data-atc-type]", chips).forEach((b) => b.classList.toggle("on", (b.dataset.atcType || "") === (S.atcType || "")));
+    }
+    if (!rows.length) {
+      box.innerHTML = '<div class="small">' + (allAtc().length ? "Nessun controllore con questo filtro." : "Carico i controllori VATSIM…") + "</div>";
+      return;
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    box.innerHTML = rows
+      .map((c) => {
+        const t = atcType(c);
+        const online = c.logon ? fmtDur(Math.max(0, nowSec - c.logon)) : "—";
+        const sub = [c.name, c.airport, c.atisCode ? "ATIS " + c.atisCode : ""]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          '<button class="ri" data-atc="' + esc(c.callsign) + '"><span class="dot" style="background:' + t.color + '"></span>' +
+          '<span class="ri-id">' + esc(c.callsign) + "</span>" +
+          '<span class="ri-main"><span class="ri-t"><span class="atc-freq">' + esc(c.freq) + " MHz</span> · " + esc(t.label) + "</span>" +
+          '<span class="ri-s">' + esc(sub || "—") + "</span></span>" +
+          '<span class="ri-r">' + esc(online) + "</span></button>"
+        );
+      })
+      .join("");
   }
 
   function renderTrafficList() {
@@ -2463,7 +2641,7 @@
       chip.textContent = "live " + (S.live.flight.callsign || "");
     } else if (allPilots().length) {
       chip.className = "chip";
-      chip.textContent = S.vatsim.length + " VATSIM · " + S.ivao.length + " IVAO";
+      chip.textContent = S.vatsim.length + " VATSIM · " + S.ivao.length + " IVAO" + (allAtc().length ? " · " + allAtc().length + " ATC" : "");
     } else {
       chip.className = "chip";
       chip.textContent = "rete";
@@ -2488,6 +2666,10 @@
           .filter((p) => (p.callsign || "").toUpperCase().startsWith(uq))
           .slice(0, 4)
           .forEach((p) => items.push({ kind: "pilot", id: p.callsign, t: p.callsign, s: (p.dep || "?") + " → " + (p.arr || "?") + " · " + (p.ac || "") }));
+        allAtc()
+          .filter((c) => (c.callsign || "").toUpperCase().includes(uq) || String(c.freq || "").includes(uq))
+          .slice(0, 4)
+          .forEach((c) => items.push({ kind: "atc", id: c.callsign, t: c.callsign, s: c.freq + " MHz · " + atcType(c).label }));
         S.omniItems = items;
         renderOmni();
       } catch (e) {
@@ -2503,7 +2685,7 @@
     out.innerHTML = S.omniItems
       .map(
         (it, i) =>
-          '<div class="omni-item" data-omni="' + i + '"><span class="oi-ico">' + (it.kind === "pilot" ? "✈" : "▣") + "</span>" +
+          '<div class="omni-item" data-omni="' + i + '"><span class="oi-ico">' + (it.kind === "pilot" ? "✈" : it.kind === "atc" ? "🎧" : "▣") + "</span>" +
           "<div><div class=\"oi-t\">" + esc(it.t) + '</div><div class="oi-s">' + esc(it.s) + "</div></div></div>"
       )
       .join("");
@@ -2525,6 +2707,7 @@
       if (inp) inp.value = "";
       if (!it) return;
       if (it.kind === "apt") openMeteo(it.id);
+      else if (it.kind === "atc") focusAtc(it.id);
       else focusPilot(it.id);
       return;
     }
@@ -2569,6 +2752,15 @@
     if (fl) return openFlight(fl.dataset.flight);
     const pl = pick("[data-pilot]");
     if (pl) return focusPilot(pl.dataset.pilot);
+    const at = pick("[data-atc]");
+    if (at) return focusAtc(at.dataset.atc);
+    const act = pick("[data-atc-type]");
+    if (act) {
+      S.atcType = act.dataset.atcType || "";
+      renderAtcList();
+      return;
+    }
+    if (pick("[data-atc-refresh]")) return fetchTraffic();
     const bs = pick("[data-base]");
     if (bs) return setBase(bs.dataset.base);
     const tg = pick("[data-toggle]");
@@ -2650,6 +2842,11 @@
     if (e.target.id === "trf-q") {
       S.trfQuery = e.target.value;
       renderTrafficList();
+      return;
+    }
+    if (e.target.id === "atc-q") {
+      S.atcQuery = e.target.value;
+      renderAtcList();
       return;
     }
   }

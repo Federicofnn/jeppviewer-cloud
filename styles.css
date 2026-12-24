@@ -164,6 +164,11 @@ input::placeholder{color:#4d5f78}
 .conn .row .btn{margin-top:0}
 .pill.vatsim{color:#9af7e5;border-color:#1c4f47;background:#08211d}
 .pill.ivao{color:#bcd7ff;border-color:#234a7a;background:#0a1728}
+.atc-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.atc-chips button{border:1px solid var(--line2);background:#0d1826;color:var(--muted);border-radius:999px;
+  padding:4px 9px;font-size:10.5px;font-weight:700;cursor:pointer}
+.atc-chips button.on{background:#0d2b28;border-color:#1f6a5f;color:var(--acc)}
+.atc-freq{color:#7ef0d8;font-weight:800;font-variant-numeric:tabular-nums}
 .kv{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 .kv>div{background:#0a1220;border:1px solid var(--line);border-radius:9px;padding:6px 8px;min-width:0}
 .kv b{display:block;font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
