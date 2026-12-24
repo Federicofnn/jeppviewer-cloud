@@ -67,7 +67,7 @@
     return n < 300 ? "#34d399" : n < 600 ? "#fbbf24" : "#f87171";
   };
   const one = (v, dec = 1) => (v == null || v === "" || !isFinite(v) ? "—" : Number(v).toFixed(dec));
-  const SRC_LABEL = { elevatex: "ElevateX", volanta: "Volanta", tracker: "Tracker PC" };
+  const SRC_LABEL = { elevatex: "ElevateX", volanta: "Volanta", vatsim: "VATSIM", tracker: "Tracker PC" };
   const srcName = (f) => (f && f.source && f.source !== "tracker" ? SRC_LABEL[f.source] || f.source : "");
   const srcPill = (f) => {
     const s = srcName(f);
@@ -617,6 +617,8 @@
     });
     /* fresh: il server cerca di nuovo invece di usare la sua cache */
     if (fresh) qs.set("fresh", "1");
+    /* versione della ricerca foto: invalida le vecchie risposte in cache */
+    qs.set("v", "2");
     return api("/api/photo?" + qs.toString())
       .then((r) => { S.photos[key] = r; return r; })
       .catch(() => { S.photos[key] = null; return null; });
@@ -695,8 +697,10 @@
   function loadOwnPhoto() {
     const f = S.live.flight;
     if (!f || S.tab !== "volo" || !S.user) return;
-    const reg = (S.plan && S.plan.reg) || f.reg || S.settings.reg || "";
-    const type = (S.plan && S.plan.aircraftType) || f.aircraft || "";
+    /* l'aereo del volo live ha la precedenza sul piano: la foto deve essere
+       quella dell'aereo che sta davvero volando (es. foto ElevateX) */
+    const reg = f.reg || (S.plan && S.plan.reg) || S.settings.reg || "";
+    const type = f.aircraft || (S.plan && S.plan.aircraftType) || "";
     const airline = (S.plan && S.plan.airline) || "";
     const airlineName = (S.plan && S.plan.airlineName) || "";
     const model = (S.plan && S.plan.aircraftName) || "";
