@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="icon-180.png?v=2026.12.12.1" />
 <meta property="og:image" content="icon.png?v=2026.12.12.1" />
 <link rel="stylesheet" href="vendor/maplibre-gl.css" />
-<link rel="stylesheet" href="styles.css?v=2026.12.24.2" />
+<link rel="stylesheet" href="styles.css?v=2026.12.25.1" />
 </head>
 <body>
 <div class="app">
@@ -61,16 +61,29 @@
 <div class="viewer hidden" id="viewer">
   <div class="viewer-h">
     <div id="viewer-t">Chart</div>
+    <span class="cv-flag hidden" id="cv-flag"></span>
+    <button id="cv-center" title="Centra sull'aereo" aria-label="Centra sull'aereo">✈</button>
+    <button id="cv-zout" title="Riduci" aria-label="Riduci">−</button>
+    <button id="cv-zin" title="Ingrandisci" aria-label="Ingrandisci">+</button>
+    <button id="cv-fit" title="Adatta alla finestra" aria-label="Adatta alla finestra">⤢</button>
     <a id="viewer-open" href="#" target="_blank" rel="noopener">Apri ↗</a>
     <button id="viewer-x" data-close-viewer aria-label="Chiudi">✕</button>
   </div>
-  <iframe id="viewer-f" title="Chart"></iframe>
+  <div class="cv-wrap" id="cv-wrap">
+    <div class="cv-stage" id="cv-stage">
+      <canvas id="cv-canvas"></canvas>
+      <svg class="cv-track" id="cv-track" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"></svg>
+    </div>
+    <div class="cv-plane hidden" id="cv-plane"></div>
+    <div class="cv-note hidden" id="cv-note"></div>
+  </div>
 </div>
 
 <div class="auth hidden" id="auth"></div>
 <div class="toast hidden" id="toast"></div>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=2026.12.24.2"></script>
+<script src="vendor/pdf.min.js"></script>
+<script src="app.js?v=2026.12.25.1"></script>
 </body>
 </html>

@@ -97,10 +97,11 @@
       JSON.parse(localStorage.getItem("jv_show") || "{}")),
     map: null, mapReady: false, follow: false, fitted: false, ownMarker: null,
     vatsim: [], vatsimAt: 0, ivao: [], ivaoAt: 0, atc: [], atcAt: 0,
+    atcCov: {}, atcSel: "",
     metarNear: [], photos: {}, aptIcao: "", aptKeyCard: "", aptClosed: "",
     aptLayout: {}, aptLayoutKey: "", standMarkers: [], layoutTimer: null,
     radarHost: "", radarFrames: [], radarIdx: 0, radarTimer: null,
-    charts: null, chartsIcao: "", metarIcao: "", metarSel: null,
+    charts: null, chartsIcao: "", geo: {}, metarIcao: "", metarSel: null, airac: null,
     logbook: [], flightDetail: null,
     connections: [], connBusy: false, syncBusy: false, elevLink: null, elevTimer: null, connMsg: "", connVlUser: "",
     trfQuery: "", atcQuery: "", atcType: "", omniItems: [],
@@ -197,14 +198,22 @@
       const f = e.features && e.features[0];
       if (f) showAtcDetail(f.properties.cs);
     });
+    /* clic sul settore colorato: apre il controllore che lo copre (come VATSIM Radar) */
+    m.on("click", "atc-cov-fill", (e) => {
+      /* se il clic e' su un aereo o su un controllore vince quello */
+      const top = ["vatc-layer", "vatc-labels", "vatsim-layer", "ivao-layer", "metar-dots"].filter((id) => m.getLayer(id));
+      if (top.length && m.queryRenderedFeatures(e.point, { layers: top }).length) return;
+      const f = e.features && e.features[0];
+      if (f) showAtcDetail(f.properties.cs);
+    });
     m.on("click", "metar-dots", (e) => {
       const f = e.features && e.features[0];
       if (f) openMeteo(f.properties.id);
     });
-    ["vatsim-layer", "ivao-layer", "vatc-layer", "vatc-labels", "metar-dots"].forEach((id) =>
+    ["vatsim-layer", "ivao-layer", "vatc-layer", "vatc-labels", "atc-cov-fill", "metar-dots"].forEach((id) =>
       m.on("mouseenter", id, () => (m.getCanvas().style.cursor = "pointer"))
     );
-    ["vatsim-layer", "ivao-layer", "vatc-layer", "vatc-labels", "metar-dots"].forEach((id) =>
+    ["vatsim-layer", "ivao-layer", "vatc-layer", "vatc-labels", "atc-cov-fill", "metar-dots"].forEach((id) =>
       m.on("mouseleave", id, () => (m.getCanvas().style.cursor = ""))
     );
   }
@@ -264,6 +273,49 @@
         paint: { "line-color": "#8b9dff", "line-width": 1.8, "line-opacity": 0.85, "line-dasharray": [2.5, 2.5] },
       });
 
+    /* Copertura dei controllori: settori FIR/ARTCC/settori radar (VATSpy) e
+       avvicinamenti (SimAware TRACON), gli stessi dati di VATSIM Radar.
+       Sono sotto i pallini dei controllori, cosi' i pallini restano visibili. */
+    if (!m.getSource("atc-cov")) m.addSource("atc-cov", { type: "geojson", data: empty });
+    if (!has("atc-cov-fill"))
+      m.addLayer({
+        id: "atc-cov-fill", type: "fill", source: "atc-cov",
+        paint: { "fill-color": ["get", "color"], "fill-opacity": 0.08 },
+      });
+    if (!has("atc-cov-line"))
+      m.addLayer({
+        id: "atc-cov-line", type: "line", source: "atc-cov",
+        layout: { "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": 1.1, "line-opacity": 0.6 },
+      });
+    if (!m.getSource("atc-sel")) m.addSource("atc-sel", { type: "geojson", data: empty });
+    if (!has("atc-sel-fill"))
+      m.addLayer({
+        id: "atc-sel-fill", type: "fill", source: "atc-sel",
+        filter: ["==", ["get", "kind"], "cov"],
+        paint: { "fill-color": ["get", "color"], "fill-opacity": 0.17 },
+      });
+    if (!has("atc-sel-line"))
+      m.addLayer({
+        id: "atc-sel-line", type: "line", source: "atc-sel",
+        filter: ["==", ["get", "kind"], "cov"],
+        layout: { "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": 2.4, "line-opacity": 0.95 },
+      });
+    if (!has("atc-range-fill"))
+      m.addLayer({
+        id: "atc-range-fill", type: "fill", source: "atc-sel",
+        filter: ["==", ["get", "kind"], "range"],
+        paint: { "fill-color": ["get", "color"], "fill-opacity": 0.05 },
+      });
+    if (!has("atc-range-line"))
+      m.addLayer({
+        id: "atc-range-line", type: "line", source: "atc-sel",
+        filter: ["==", ["get", "kind"], "range"],
+        layout: { "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": 1.5, "line-dasharray": [3, 2], "line-opacity": 0.85 },
+      });
+
     /* controllori VATSIM: pallino colorato per ruolo + etichetta con frequenza */
     if (!m.getSource("vatc")) m.addSource("vatc", { type: "geojson", data: empty });
     if (!has("vatc-layer"))
@@ -284,12 +336,13 @@
           "text-field": ["get", "txt"],
           "text-font": ["Noto Sans Regular"],
           "text-size": 10,
-          "text-offset": [0, 1.1],
+          "text-offset": ["get", "off"],
           "text-anchor": "top",
-          "text-allow-overlap": false,
-          "text-optional": true,
+          "text-allow-overlap": true,
+          "text-ignore-placement": true,
+          "text-optional": false,
         },
-        paint: { "text-color": "#e8f3ff", "text-halo-color": "#05080f", "text-halo-width": 1.5 },
+        paint: { "text-color": ["get", "tcol"], "text-halo-color": "#05080f", "text-halo-width": 1.6 },
       });
 
     if (!m.getSource("vatsim")) m.addSource("vatsim", { type: "geojson", data: empty });
@@ -586,22 +639,135 @@
     drawAtc();
   }
 
+  /* Etichetta corta del controllore: ruolo + frequenza, come su VATSIM Radar.
+     "LIRF_APP" -> "APP 118.700", "LFPG_N_APP" -> "N_APP 121.155". */
+  function atcShortLabel(c) {
+    const cs = String(c.callsign || "");
+    const i = cs.indexOf("_");
+    const tail = i >= 0 ? cs.slice(i + 1) : cs;
+    return tail + "\n" + c.freq;
+  }
+
+  /* anello geodetico di raggio rNm attorno a un punto (copertura radar) */
+  function circleRing(lat, lon, rNm, n = 72) {
+    const pts = [];
+    const R = 3440.065, d = rNm / R, f1 = lat * D2R, l1 = lon * D2R;
+    for (let i = 0; i <= n; i++) {
+      const b = (i / n) * 2 * Math.PI;
+      const f2 = Math.asin(Math.sin(f1) * Math.cos(d) + Math.cos(f1) * Math.sin(d) * Math.cos(b));
+      const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(f1), Math.cos(d) - Math.sin(f1) * Math.sin(f2));
+      pts.push([(((l2 * R2D + 540) % 360) - 180), f2 * R2D]);
+    }
+    return pts;
+  }
+
+  /* Scarica i poligoni di copertura dei controllori online (una volta sola). */
+  let covLoading = false;
+  async function ensureAtcCov() {
+    if (!S.show.atc || covLoading) return;
+    const need = [];
+    for (const c of allAtc()) if (c.cov && !S.atcCov[c.cov]) need.push(c.cov);
+    const uniq = Array.from(new Set(need));
+    if (!uniq.length) return;
+    covLoading = true;
+    try {
+      for (let i = 0; i < uniq.length; i += 50) {
+        const r = await api("/api/atccov?ids=" + encodeURIComponent(uniq.slice(i, i + 50).join(",")));
+        Object.assign(S.atcCov, r.shapes || {});
+      }
+      covLoading = false;
+      drawAtc();
+    } catch (e) {
+      covLoading = false;
+    }
+  }
+
+  function drawAtcSel() {
+    if (!S.map || !S.mapReady) return;
+    const src = S.map.getSource("atc-sel");
+    if (!src) return;
+    const feats = [];
+    const sel = S.atcSel ? allAtc().find((c) => c.callsign === S.atcSel) : null;
+    if (sel && S.show.atc) {
+      const col = atcType(sel).color;
+      const sh = sel.cov ? S.atcCov[sel.cov] : null;
+      if (sh) {
+        for (const ring of sh.rings || []) {
+          feats.push({
+            type: "Feature",
+            geometry: { type: "Polygon", coordinates: [ring] },
+            properties: { cs: sel.callsign, color: col, kind: "cov" },
+          });
+        }
+      }
+      if (isFinite(sel.lat) && isFinite(sel.lon) && sel.visualRange) {
+        feats.push({
+          type: "Feature",
+          geometry: { type: "Polygon", coordinates: [circleRing(sel.lat, sel.lon, sel.visualRange)] },
+          properties: { cs: sel.callsign, color: col, kind: "range" },
+        });
+      }
+    }
+    src.setData({ type: "FeatureCollection", features: feats });
+  }
+
   function drawAtc() {
     if (!S.map || !S.mapReady) return;
     const src = S.map.getSource("vatc");
     if (!src) return;
     const feats = [];
     if (S.show.atc) {
-      for (const c of allAtc()) {
+      const list = allAtc();
+      /* piu' controllori sullo stesso aeroporto: etichette a ventaglio, come su VATSIM Radar */
+      const groups = {};
+      for (const c of list) {
         if (!isFinite(c.lat) || !isFinite(c.lon)) continue;
-        feats.push({
-          type: "Feature",
-          geometry: { type: "Point", coordinates: [c.lon, c.lat] },
-          properties: { cs: c.callsign, color: atcType(c).color, txt: c.callsign + "\n" + c.freq },
+        const gk = c.lat.toFixed(3) + "," + c.lon.toFixed(3);
+        (groups[gk] = groups[gk] || []).push(c);
+      }
+      const rank = { DEL: 0, GND: 1, TWR: 2, APP: 3, DEP: 4, CTR: 5, FSS: 6, ATIS: 7, OTHER: 8 };
+      for (const gk of Object.keys(groups)) {
+        const g = groups[gk].sort((a, b) => (rank[a.type] || 8) - (rank[b.type] || 8));
+        const n = g.length;
+        g.forEach((c, i) => {
+          const t = atcType(c);
+          /* colonna a ventaglio: ogni etichetta ha il suo posto, niente sovrapposizioni */
+          const off = n === 1 ? [0, 1.1] : [Math.round((i - (n - 1) / 2) * 211) / 100, i % 2 ? 2.8 : 1.2];
+          feats.push({
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [c.lon, c.lat] },
+            properties: {
+              cs: c.callsign, color: t.color, txt: atcShortLabel(c), off,
+              tcol: c.callsign === S.atcSel ? "#ffffff" : t.color,
+            },
+          });
         });
       }
     }
     src.setData({ type: "FeatureCollection", features: feats });
+    /* poligoni di copertura dei settori online */
+    const covSrc = S.map.getSource("atc-cov");
+    if (covSrc) {
+      const covFeats = [];
+      if (S.show.atc) {
+        for (const c of allAtc()) {
+          if (!c.cov) continue;
+          const sh = S.atcCov[c.cov];
+          if (!sh) continue;
+          const col = atcType(c).color;
+          for (const ring of sh.rings || []) {
+            covFeats.push({
+              type: "Feature",
+              geometry: { type: "Polygon", coordinates: [ring] },
+              properties: { cs: c.callsign, color: col },
+            });
+          }
+        }
+      }
+      covSrc.setData({ type: "FeatureCollection", features: covFeats });
+    }
+    drawAtcSel();
+    ensureAtcCov();
   }
 
   function drawNet(source, list) {
@@ -681,6 +847,8 @@
   function showAtcDetail(cs) {
     const c = allAtc().find((x) => x.callsign === cs);
     if (!c) return;
+    S.atcSel = cs;
+    drawAtc();
     const t = atcType(c);
     const el = $("#detail");
     if (!el) return;
@@ -688,6 +856,24 @@
     const lines = (c.atis || []).join(" ");
     const online = c.logon ? Math.max(0, Math.floor(Date.now() / 1000) - c.logon) : null;
     const rating = c.rating != null ? ATC_RATINGS[c.rating] || String(c.rating) : "";
+    const sh = c.cov ? S.atcCov[c.cov] : null;
+    const sectorName = c.sector || (sh && sh.name) || "";
+    /* frequenze collegate ADESSO nello stesso aeroporto (solo quelle online) */
+    const prefix = String(c.callsign || "").split("_")[0];
+    const here = allAtc().filter((x) => x.callsign !== c.callsign && String(x.callsign || "").split("_")[0] === prefix);
+    const hereHtml = here.length
+      ? '<div class="sec">Frequenze attive ora a ' + esc(prefix) + "</div>" +
+        here
+          .map((x) => {
+            const tt = atcType(x);
+            return (
+              '<button class="ri" data-atc="' + esc(x.callsign) + '"><span class="dot" style="background:' + tt.color + '"></span>' +
+              '<span class="ri-id">' + esc(x.callsign) + "</span>" +
+              '<span class="ri-main"><span class="ri-t"><span class="atc-freq">' + esc(x.freq) + " MHz</span> · " + esc(tt.label) + "</span></span></button>"
+            );
+          })
+          .join("")
+      : "";
     el.innerHTML =
       '<div class="d-top"><span class="d-cs">' + esc(c.callsign) + '</span>' +
       '<span class="pill" style="color:' + t.color + ';border-color:' + t.color + '66">' + esc(t.label) + '</span>' +
@@ -696,14 +882,24 @@
       (c.name ? '<div class="d-row"><span>Controllore</span><b>' + esc(c.name) + '</b></div>' : '') +
       '<div class="d-row"><span>Frequenza</span><b>' + esc(c.freq) + ' MHz</b></div>' +
       '<div class="d-row"><span>Tipo</span><b>' + esc(t.label) + '</b></div>' +
+      (sectorName ? '<div class="d-row"><span>Settore</span><b>' + esc(sectorName) + '</b></div>' : '') +
+      (c.cov ? '<div class="d-row"><span>Copertura radar</span><b>settore sulla mappa</b></div>' : '') +
+      (c.visualRange ? '<div class="d-row"><span>Raggio di copertura</span><b>' + num(c.visualRange) + ' NM</b></div>' : '') +
       (rating ? '<div class="d-row"><span>Rating</span><b>' + esc(rating) + '</b></div>' : '') +
-      (c.visualRange ? '<div class="d-row"><span>Raggio visivo</span><b>' + num(c.visualRange) + ' NM</b></div>' : '') +
       (online != null ? '<div class="d-row"><span>Online da</span><b>' + fmtDur(online) + '</b></div>' : '') +
       (c.atisCode ? '<div class="d-row"><span>ATIS</span><b>' + esc(c.atisCode) + '</b></div>' : '') +
+      hereHtml +
       (lines ? '<div class="sec">ATIS / informazioni</div><div class="raw route">' + esc(lines) + '</div>' : '') +
       (!isFinite(c.lat) || !isFinite(c.lon) ? '<div class="small" style="margin-top:6px">Posizione sulla mappa non disponibile per questo settore.</div>' : '');
-    if (isFinite(c.lat) && isFinite(c.lon) && S.map) {
-      S.map.easeTo({ center: [c.lon, c.lat], zoom: Math.max(S.map.getZoom(), 7), duration: 700 });
+    /* mappa: se c'e' il settore si inquadra il poligono, altrimenti si va sul punto */
+    if (S.map) {
+      if (sh && sh.rings && sh.rings.length) {
+        let w = 180, e = -180, s = 90, nn = -90;
+        for (const ring of sh.rings) for (const p of ring) { if (p[0] < w) w = p[0]; if (p[0] > e) e = p[0]; if (p[1] < s) s = p[1]; if (p[1] > nn) nn = p[1]; }
+        try { S.map.fitBounds([[w, s], [e, nn]], { padding: 40, duration: 700, maxZoom: 9 }); } catch (err) {}
+      } else if (isFinite(c.lat) && isFinite(c.lon)) {
+        S.map.easeTo({ center: [c.lon, c.lat], zoom: Math.max(S.map.getZoom(), 7), duration: 700 });
+      }
     }
   }
 
@@ -1507,6 +1703,7 @@
       S.ownMarker.setRotation(last.hdg || 0);
     }
     setOwnTrack(positions);
+    if (cvEl("viewer") && !cvEl("viewer").classList.contains("hidden")) cvPlacePlane();
     setAirportMarks(flight);
     if (S.follow) S.map.easeTo({ center: [last.lon, last.lat], duration: 800 });
     else if (!S.fitted) {
@@ -1777,6 +1974,7 @@
     try {
       const r = await api("/api/charts?icao=" + encodeURIComponent(icao));
       S.charts = r.charts || [];
+      S.geo[icao] = r.geo || {};
     } catch (e) {
       S.charts = [];
       toast(e.message, "err");
@@ -1784,17 +1982,297 @@
     if (S.tab === "chart" && S.chartsIcao === icao) renderPanel();
   }
 
-  function openViewer(label, url) {
-    $("#viewer-t").textContent = label || "Chart";
-    $("#viewer-f").src = url;
-    $("#viewer-open").href = url;
-    $("#viewer").classList.remove("hidden");
+  /* ==================== visore chart con l'aereo sopra ==================== */
+  /* La cartina e' un PDF disegnato con pdf.js. Se la chart e' georeferenziata
+     (charts-geo/<ICAO>.json: lon0/lon1 -> x, lat0/lat1 -> y in Mercatore) si
+     mette sopra la freccia dell'aereo e la traccia del volo. La freccia resta
+     della stessa dimensione a ogni zoom, come su Navigraph / VATSIM Radar. */
+  const CV = {
+    pdf: null, page: null, fileId: "", icao: "", label: "",
+    base: 1, zoom: 1, tx: 0, ty: 0, W: 800, H: 600, geo: null, token: 0,
+    dpr: 1, pointers: new Map(), pinch: 0, drag: null, raf: 0,
+  };
+  const cvEl = (id) => document.getElementById(id);
+  const cvMerc = (lat) => Math.log(Math.tan(Math.PI / 4 + (Number(lat) * Math.PI) / 360));
+  function cvGeoXY(geo, lat, lon) {
+    const dx = geo.lon1 - geo.lon0, dy = cvMerc(geo.lat1) - cvMerc(geo.lat0);
+    if (!dx || !dy || !isFinite(lat) || !isFinite(lon)) return null;
+    return [(lon - geo.lon0) / dx, (cvMerc(lat) - cvMerc(geo.lat0)) / dy];
+  }
+  function cvFlag(text, cls) {
+    const f = cvEl("cv-flag");
+    if (!f) return;
+    f.textContent = text || "";
+    f.className = "cv-flag" + (text ? " " + (cls || "") : " hidden");
+  }
+  function cvNote(text) {
+    const n = cvEl("cv-note");
+    if (!n) return;
+    if (!text) { n.classList.add("hidden"); n.textContent = ""; return; }
+    n.textContent = text;
+    n.classList.remove("hidden");
+  }
+  function cvPlaneSvg() {
+    return '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M32 3c2.2 0 3.6 2.6 3.9 6.6l1.2 13.2 21.6 12.6c1.6.9 2.3 2.2 2.3 3.7v3.4L37 37.6l.9 14.7 7.6 5.4c.9.7 1.4 1.5 1.4 2.6v2.2L32 60.1 17.1 62.5v-2.2c0-1.1.5-1.9 1.4-2.6l7.6-5.4.9-14.7L4 42.5v-3.4c0-1.5.7-2.8 2.3-3.7l21.6-12.6 1.2-13.2C29.4 5.6 29.8 3 32 3z" fill="#ff2fd6" stroke="#ffffff" stroke-width="3.4" stroke-linejoin="round"/></svg>';
+  }
+  function cvWrapSize() {
+    const w = cvEl("cv-wrap");
+    return w ? { w: w.clientWidth || 800, h: w.clientHeight || 600 } : { w: 800, h: 600 };
+  }
+  function cvLayoutBase() {
+    const s = cvWrapSize();
+    CV.base = Math.min(s.w / CV.W, s.h / CV.H) * 0.96 || 1;
+  }
+  function cvApply() {
+    const stage = cvEl("cv-stage");
+    if (!stage) return;
+    stage.style.width = CV.W * CV.base + "px";
+    stage.style.height = CV.H * CV.base + "px";
+    stage.style.transform = "translate(" + CV.tx + "px," + CV.ty + "px) scale(" + CV.zoom + ")";
+    cvPlacePlane();
+  }
+  function cvFit() {
+    const s = cvWrapSize();
+    cvLayoutBase();
+    CV.zoom = 1;
+    CV.tx = (s.w - CV.W * CV.base) / 2;
+    CV.ty = (s.h - CV.H * CV.base) / 2;
+    cvApply();
+    const btn = cvEl("cv-center");
+    if (btn) btn.classList.remove("on");
+  }
+  function cvZoomAt(factor, cx, cy) {
+    const z2 = Math.max(0.6, Math.min(14, CV.zoom * factor));
+    if (z2 === CV.zoom) return;
+    const k = z2 / CV.zoom;
+    CV.tx = cx - (cx - CV.tx) * k;
+    CV.ty = cy - (cy - CV.ty) * k;
+    CV.zoom = z2;
+    cvApply();
+    cvScheduleRender();
+  }
+  function cvZoomCenter(factor) {
+    const s = cvWrapSize();
+    cvZoomAt(factor, s.w / 2, s.h / 2);
+  }
+  function cvScheduleRender() {
+    clearTimeout(CV.raf);
+    CV.raf = setTimeout(() => { cvRender(); }, 160);
+  }
+  async function cvRender() {
+    if (!CV.page) return;
+    const canvas = cvEl("cv-canvas");
+    if (!canvas) return;
+    CV.dpr = Math.min(2, window.devicePixelRatio || 1);
+    const q = Math.min(3.2, Math.max(1.3, CV.dpr * Math.max(1, CV.zoom) * 1.15));
+    const w = Math.round(CV.W * q), h = Math.round(CV.H * q);
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const vp = CV.page.getViewport({ scale: q });
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
+    try { await CV.page.render({ canvasContext: ctx, viewport: vp }).promise; } catch (e) {}
+    ctx.restore();
+    cvApply();
+  }
+  /* freccia dell'aereo + traccia, in coordinate della cartina. */
+  function cvPlacePlane() {
+    const plane = cvEl("cv-plane"), track = cvEl("cv-track");
+    if (!plane || !track) return;
+    const f = S.live.flight, pts = S.live.positions || [];
+    if (!CV.geo || !pts.length || !f) {
+      plane.classList.add("hidden");
+      track.innerHTML = "";
+      return;
+    }
+    const W0 = CV.W * CV.base, H0 = CV.H * CV.base;
+    const last = pts[pts.length - 1];
+    const xy = cvGeoXY(CV.geo, last.lat, last.lon);
+    if (!xy) { plane.classList.add("hidden"); return; }
+    /* traccia: ultimi punti del volo */
+    const trail = pts.slice(-500);
+    const coords = [];
+    for (const p of trail) {
+      const q = cvGeoXY(CV.geo, p.lat, p.lon);
+      if (q && q[0] > -0.05 && q[0] < 1.05 && q[1] > -0.05 && q[1] < 1.05) {
+        coords.push((q[0] * CV.W).toFixed(1) + "," + (q[1] * CV.H).toFixed(1));
+      }
+    }
+    track.setAttribute("viewBox", "0 0 " + CV.W + " " + CV.H);
+    track.innerHTML = coords.length > 1
+      ? '<polyline points="' + coords.join(" ") + '" stroke="#ffffff" stroke-width="5" stroke-opacity=".85"/>' +
+        '<polyline points="' + coords.join(" ") + '" stroke="#8b3dff" stroke-width="2.4" stroke-opacity=".95"/>'
+      : "";
+    const inside = xy[0] > -0.02 && xy[0] < 1.02 && xy[1] > -0.02 && xy[1] < 1.02;
+    if (!inside) {
+      plane.classList.add("hidden");
+      const d = Math.round(gcDist(last.lat, last.lon, (CV.geo.lat0 + CV.geo.lat1) / 2, (CV.geo.lon0 + CV.geo.lon1) / 2));
+      cvNote("L'aereo è fuori da questa cartina (" + d + " NM dal centro)");
+      cvFlag("aereo fuori cartina", "warn");
+      return;
+    }
+    plane.classList.remove("hidden");
+    plane.style.left = CV.tx + xy[0] * W0 * CV.zoom + "px";
+    plane.style.top = CV.ty + xy[1] * H0 * CV.zoom + "px";
+    const hdg = Number(last.hdg != null ? last.hdg : f.hdg || 0) || 0;
+    const size = Math.max(26, Math.min(54, Math.round(30 + CV.zoom * 5)));
+    plane.style.width = size + "px";
+    plane.style.height = size + "px";
+    plane.style.transform = "translate(-50%,-50%) rotate(" + hdg + "deg)";
+    cvFlag("aereo sulla cartina", "ok");
+    cvNote("");
+  }
+  function cvCenterOnPlane() {
+    if (!CV.geo) { toast("Questa cartina non è georeferenziata", "err"); return; }
+    const pts = S.live.positions || [];
+    if (!pts.length) { toast("Nessun volo in diretta: avvia il tracker", "err"); return; }
+    const last = pts[pts.length - 1];
+    const xy = cvGeoXY(CV.geo, last.lat, last.lon);
+    if (!xy) return;
+    const s = cvWrapSize();
+    CV.zoom = Math.max(CV.zoom, 2.4);
+    CV.tx = s.w / 2 - xy[0] * CV.W * CV.base * CV.zoom;
+    CV.ty = s.h / 2 - xy[1] * CV.H * CV.base * CV.zoom;
+    cvApply();
+    cvScheduleRender();
+    const btn = cvEl("cv-center");
+    if (btn) btn.classList.add("on");
+  }
+  async function cvLoadGeo(icao) {
+    CV.geo = null;
+    if (!icao) return;
+    let g = S.geo[icao];
+    if (!g) {
+      try {
+        const r = await api("/api/chartgeo?icao=" + encodeURIComponent(icao));
+        g = r.geo || {};
+        S.geo[icao] = g;
+      } catch (e) { g = {}; }
+    }
+    if (CV.icao !== icao) return;
+    CV.geo = g[CV.fileId] || null;
+    if (!CV.geo) {
+      cvPlacePlane();
+      cvNote("Cartina non georeferenziata: l'aereo non si può mettere sopra");
+      cvFlag("non georeferenziata", "warn");
+    } else if (!S.live.positions || !S.live.positions.length) {
+      cvNote("Nessun volo in diretta: la freccia compare appena il tracker manda la posizione");
+      cvFlag("in attesa del volo", "");
+    } else {
+      cvPlacePlane();
+    }
+  }
+  async function openChart(fileId, label, icao) {
+    const v = cvEl("viewer");
+    if (!v) return;
+    fileId = String(fileId || "").trim().toUpperCase();
+    if (!/^[0-9A-Z]{6,32}$/.test(fileId)) return toast("Chart non valida", "err");
+    CV.fileId = fileId;
+    CV.label = label || "Chart";
+    CV.icao = String(icao || "").trim().toUpperCase();
+    CV.geo = null; CV.page = null; CV.pdf = null; CV.zoom = 1; CV.tx = 0; CV.ty = 0;
+    const my = ++CV.token;
+    const t = cvEl("viewer-t");
+    if (t) t.textContent = CV.label;
+    const url = apiUrl("/api/chart?pdf=1&file=" + encodeURIComponent(fileId));
+    const open = cvEl("viewer-open");
+    if (open) open.href = url;
+    v.classList.remove("hidden");
+    cvFlag("", "");
+    cvNote("");
+    const plane = cvEl("cv-plane");
+    if (plane) { plane.classList.add("hidden"); plane.innerHTML = cvPlaneSvg(); }
+    const track = cvEl("cv-track");
+    if (track) track.innerHTML = "";
+    const canvas = cvEl("cv-canvas");
+    if (canvas) { canvas.width = 8; canvas.height = 8; }
+    if (!window.pdfjsLib) { cvNote("Lettore PDF non caricato: ricarica la pagina"); return; }
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+    cvNote("Carico la cartina…");
+    try {
+      const pdf = await window.pdfjsLib.getDocument({ url, isEvalSupported: false }).promise;
+      if (my !== CV.token) { try { pdf.destroy(); } catch (e) {} return; }
+      CV.pdf = pdf;
+      CV.page = await pdf.getPage(1);
+      const vp = CV.page.getViewport({ scale: 1 });
+      CV.W = vp.width; CV.H = vp.height;
+      cvLayoutBase();
+      await cvRender();
+      if (my !== CV.token) return;
+      cvFit();
+      cvNote("");
+      await cvLoadGeo(CV.icao);
+    } catch (e) {
+      if (my !== CV.token) return;
+      cvNote("Non riesco a caricare la cartina: " + ((e && e.message) || e));
+    }
   }
   function closeViewer() {
-    const v = $("#viewer");
+    const v = cvEl("viewer");
     if (!v) return;
     v.classList.add("hidden");
-    $("#viewer-f").src = "about:blank";
+    CV.token++;
+    try { if (CV.pdf) CV.pdf.destroy(); } catch (e) {}
+    CV.pdf = null; CV.page = null; CV.geo = null;
+    const track = cvEl("cv-track");
+    if (track) track.innerHTML = "";
+    const plane = cvEl("cv-plane");
+    if (plane) plane.classList.add("hidden");
+  }
+  function initChartViewer() {
+    const wrap = cvEl("cv-wrap");
+    if (!wrap || wrap.dataset.cvInit) return;
+    wrap.dataset.cvInit = "1";
+    wrap.addEventListener("wheel", (e) => {
+      if (cvEl("viewer").classList.contains("hidden")) return;
+      e.preventDefault();
+      const r = wrap.getBoundingClientRect();
+      cvZoomAt(Math.exp(-e.deltaY * 0.0016), e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
+    wrap.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
+      CV.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (CV.pointers.size === 1) CV.drag = { x: e.clientX, y: e.clientY, tx: CV.tx, ty: CV.ty };
+      else {
+        CV.drag = null;
+        const p = Array.from(CV.pointers.values());
+        CV.pinch = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+      }
+    });
+    wrap.addEventListener("pointermove", (e) => {
+      if (!CV.pointers.has(e.pointerId)) return;
+      CV.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (CV.pointers.size === 1 && CV.drag) {
+        CV.tx = CV.drag.tx + (e.clientX - CV.drag.x);
+        CV.ty = CV.drag.ty + (e.clientY - CV.drag.y);
+        cvApply();
+      } else if (CV.pointers.size === 2) {
+        const p = Array.from(CV.pointers.values());
+        const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+        if (CV.pinch > 0 && d > 0) {
+          const r = wrap.getBoundingClientRect();
+          cvZoomAt(d / CV.pinch, (p[0].x + p[1].x) / 2 - r.left, (p[0].y + p[1].y) / 2 - r.top);
+        }
+        CV.pinch = d;
+      }
+    });
+    const end = (e) => {
+      CV.pointers.delete(e.pointerId);
+      if (CV.pointers.size < 2) CV.pinch = 0;
+      if (CV.pointers.size === 0) CV.drag = null;
+    };
+    wrap.addEventListener("pointerup", end);
+    wrap.addEventListener("pointercancel", end);
+    wrap.addEventListener("dblclick", (e) => {
+      const r = wrap.getBoundingClientRect();
+      cvZoomAt(1.8, e.clientX - r.left, e.clientY - r.top);
+    });
+    window.addEventListener("resize", () => {
+      const v = cvEl("viewer");
+      if (v && !v.classList.contains("hidden") && CV.page) cvFit();
+    });
   }
 
   /* ------------------------------- logbook ----------------------------- */
@@ -2348,7 +2826,8 @@
         '<div class="card"><div class="card-h"><h3>Account</h3></div>' +
         '<div class="empty">Accedi per token del tracker, impostazioni e logbook.</div>' +
         '<button class="btn primary full" data-login>Accedi / Registrati</button></div>' +
-        '<div class="card flat"><div class="card-h"><h3>Info</h3></div><div class="small">Mappa OpenFreeMap, radar RainViewer, METAR/TAF aviationweather.gov, traffico VATSIM, chart dal tuo archivio. Nessuna chiave API, nessun costo.</div></div>'
+        '<div class="card flat"><div class="card-h"><h3>Info</h3></div><div class="small"><span id="airac-info">AIRAC: carico…</span></div>' +
+        '<div class="small" style="margin-top:6px">Mappa OpenFreeMap, radar RainViewer, METAR/TAF aviationweather.gov, traffico VATSIM, chart dal tuo archivio. Nessuna chiave API, nessun costo.</div></div>'
       );
     }
     const st = S.settings || {};
@@ -2368,8 +2847,23 @@
       '<div class="small">Crea un token e inseriscilo in <b>tracker Fede.exe</b> (una volta sola).</div>' +
       '<div style="height:8px"></div><button class="btn full" data-token>Genera token</button><div id="trk-out"></div></div>' +
       '<div class="card"><div class="card-h"><h3>Sessione</h3></div><button class="btn danger full" data-logout>Esci dall\'account</button></div>' +
-      '<div class="card flat"><div class="card-h"><h3>Fonti dati</h3></div><div class="small">Mappa: OpenFreeMap / Esri / OpenTopoMap · Radar: RainViewer · Meteo: NOAA aviationweather.gov · Traffico: VATSIM · Chart: archivio Jeppesen su Hugging Face. Tutto gratuito, nessuna API key.</div></div>'
+      '<div class="card flat"><div class="card-h"><h3>Fonti dati</h3></div><div class="small"><span id="airac-info">AIRAC: carico…</span></div>' +
+      '<div class="small" style="margin-top:6px">Mappa: OpenFreeMap / Esri / OpenTopoMap · Radar: RainViewer · Meteo: NOAA aviationweather.gov · Traffico: VATSIM · Chart: archivio Jeppesen su Hugging Face. Tutto gratuito, nessuna API key.</div></div>'
     );
+  }
+
+  /* versione AIRAC attiva (letta dal dataset) */
+  async function loadAirac() {
+    if (!S.airac) {
+      try { S.airac = await api("/api/airac"); } catch (e) { S.airac = null; }
+    }
+    const el = $("#airac-info");
+    if (!el) return;
+    const a = S.airac;
+    if (!a || !a.cycle) { el.textContent = "AIRAC: non disponibile"; return; }
+    el.innerHTML = "AIRAC <b>" + esc(String(a.cycle)) + "</b>" +
+      (a.validity ? " · valido " + esc(String(a.validity)) : "") +
+      (a.provider ? " · " + esc(String(a.provider)) : "");
   }
 
   async function saveSettings() {
@@ -2722,7 +3216,7 @@
       S.tab = tab.dataset.tab;
       S.flightDetail = null;
       renderPanel();
-      if (S.tab === "setup") { loadDownloads(); loadConnections(); }
+      if (S.tab === "setup") { loadDownloads(); loadConnections(); loadAirac(); }
       if (S.tab === "traffico") fetchAllTraffic();
       if (S.tab === "meteo") { renderMetarNear(); if (!S.metarNear.length) loadMetarBbox(); }
       return;
@@ -2743,9 +3237,13 @@
     }
     const cf = pick("[data-chart-file]");
     if (cf) {
-      openViewer(cf.dataset.label, apiUrl("/api/chart?pdf=1&file=" + encodeURIComponent(cf.dataset.chartFile)));
+      openChart(cf.dataset.chartFile, cf.dataset.label, S.chartsIcao);
       return;
     }
+    if (pick("#cv-center")) return cvCenterOnPlane();
+    if (pick("#cv-zin")) return cvZoomCenter(1.4);
+    if (pick("#cv-zout")) return cvZoomCenter(1 / 1.4);
+    if (pick("#cv-fit")) return cvFit();
     const mt = pick("[data-metar]");
     if (mt) return openMeteo(mt.dataset.metar);
     const fl = pick("[data-flight]");
@@ -2804,7 +3302,11 @@
       );
       return;
     }
-    if (pick("[data-close-detail]")) { $("#detail").classList.add("hidden"); return; }
+    if (pick("[data-close-detail]")) {
+      $("#detail").classList.add("hidden");
+      if (S.atcSel) { S.atcSel = null; drawAtcSel(); }
+      return;
+    }
     if (pick("[data-close-apt]")) {
       S.aptClosed = S.aptIcao || S.aptKeyCard;
       $("#apt-card").classList.add("hidden");
@@ -2909,7 +3411,9 @@
   async function boot() {
     // dentro l'app Android (?embed=1) la topbar è quella nativa dell'app:
     // la mappa resta pulita e i livelli si aprono da un tasto piccolo.
-    if (new URLSearchParams(location.search).get("embed") === "1") {
+    const qs0 = new URLSearchParams(location.search);
+    if (qs0.get("bare") === "1") document.body.classList.add("bare");
+    if (qs0.get("embed") === "1") {
       document.body.classList.add("embed");
       const lb = document.createElement("button");
       lb.type = "button";
@@ -2943,6 +3447,11 @@
 
     pollLive();
     restoreLayers();
+    initChartViewer();
+    /* deep-link alla chart con l'aereo sopra (usato anche dall'app Android) */
+    if (qs0.get("chart")) {
+      openChart(qs0.get("chart"), qs0.get("label") || "Chart", qs0.get("icao") || "");
+    }
     S.timer = setInterval(pollLive, 6000);
     S.trfTimer = setInterval(fetchAllTraffic, 30000);
     S.radarRefresh = setInterval(() => { if (S.show.radar) loadRadar(); }, 240000);
@@ -2960,5 +3469,6 @@
     showPilot: showPilotDetail,
     airport: updateAirportCard,
     meteo: openMeteo,
+    chart: openChart,
   };
 })();

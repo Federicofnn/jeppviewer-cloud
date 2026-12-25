@@ -377,6 +377,27 @@ input::placeholder{color:#4d5f78}
   border-radius:8px;cursor:pointer}
 .viewer iframe{flex:1;width:100%;border:0;background:#fff}
 
+/* --- visore chart con l'aereo sopra (pdf.js + georeferenziazione) --- */
+.viewer .viewer-h .cv-flag{font-size:10px;font-weight:700;letter-spacing:.4px;padding:3px 8px;border-radius:999px;
+  border:1px solid var(--line2);background:#0c1622;color:var(--muted);white-space:nowrap}
+.viewer .viewer-h .cv-flag.ok{color:#04140f;background:var(--acc);border-color:var(--acc)}
+.viewer .viewer-h .cv-flag.warn{color:#f8d48a;border-color:#5a4318;background:#1c1508}
+.viewer .viewer-h #cv-center.on{background:var(--acc);color:#04140f;border-color:var(--acc)}
+.cv-wrap{position:relative;flex:1;min-height:0;overflow:hidden;background:#0a0f16;touch-action:none;
+  background-image:radial-gradient(circle at 50% 40%,#111a26,#05080d 75%)}
+.cv-stage{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;background:#fff;
+  box-shadow:0 10px 40px rgba(0,0,0,.55)}
+.cv-stage canvas{display:block;width:100%;height:100%}
+.cv-track{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.cv-track polyline{fill:none;vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}
+.cv-plane{position:absolute;left:0;top:0;width:38px;height:38px;z-index:6;pointer-events:none;
+  filter:drop-shadow(0 2px 4px rgba(0,0,0,.55));will-change:transform}
+.cv-plane svg{display:block;width:100%;height:100%}
+.cv-note{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:7;
+  background:rgba(8,14,24,.9);border:1px solid var(--line2);border-radius:999px;padding:6px 12px;
+  font-size:11px;color:#cfe0f3;white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+body.bare .viewer-h{display:none}
+
 /* ------------------------------- auth ------------------------------ */
 .auth{position:fixed;inset:0;z-index:90;background:rgba(3,6,11,.82);backdrop-filter:blur(6px);
   display:flex;align-items:center;justify-content:center;padding:18px}
