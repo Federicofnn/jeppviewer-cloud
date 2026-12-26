@@ -2635,14 +2635,19 @@
   }
 
   /* ------------------------------- logbook ----------------------------- */
-  async function loadLogbook() {
+  async function loadLogbook(force) {
     if (!S.user) return;
+    if (S.logbookBusy && !force) return;
+    S.logbookBusy = true;
     try {
       const r = await api("/api/flights");
       S.logbook = r.flights || [];
+      S.logbookLoaded = true;
       if ((S.tab === "logbook" || S.tab === "volo") && !S.flightDetail) renderPanel();
     } catch (e) {
       if (S.tab === "logbook") toast(e.message, "err");
+    } finally {
+      S.logbookBusy = false;
     }
   }
 
@@ -2745,6 +2750,8 @@
     S.settings = r.settings || {};
     S.connections = [];
     S.connMsg = "";
+    S.logbook = [];
+    S.logbookLoaded = false;
     stopElevatexPolling();
     S.elevLink = null;
     try { localStorage.setItem("jv_token", r.token); } catch (e) {}
@@ -2762,6 +2769,8 @@
     S.user = null;
     S.connections = [];
     S.connMsg = "";
+    S.logbook = [];
+    S.logbookLoaded = false;
     stopElevatexPolling();
     S.elevLink = null;
     S.live = { flight: null, positions: [] };
@@ -2827,7 +2836,7 @@
     if (S.map) setTimeout(() => S.map.resize(), 30);
     updateScale();
     if (S.tab === "setup" && S.user) { loadConnections(); loadDownloads(); loadAirac(); }
-    if ((S.tab === "volo" || S.tab === "logbook" || S.tab === "piano") && S.user && !S.logbook.length) loadLogbook();
+    if ((S.tab === "volo" || S.tab === "logbook" || S.tab === "piano") && S.user && !S.logbook.length && !S.logbookLoaded && !S.logbookBusy) loadLogbook();
     if (S.tab === "volo" || S.tab === "piano") loadOwnPhoto();
     if (S.tab === "traffico") {
       renderTrafficList();
@@ -3756,6 +3765,7 @@
       const r = await api("/api/sync", { method: "POST" });
       S.connections = r.connections || S.connections;
       S.logbook = [];
+      S.logbookLoaded = false;
       S.syncBusy = false;
       const res = r.results || [];
       const errs = res.filter((x) => !x.ok);
