@@ -3,27 +3,21 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="theme-color" content="#05080f" />
-<meta name="description" content="JeppViewer — mappa live MSFS, traffico VATSIM, meteo METAR/TAF e radar, piano SimBrief e chart Jeppesen in un unico posto." />
-<title>JeppViewer · Live Map</title>
-<link rel="icon" type="image/png" href="icon.png?v=2026.12.12.1" />
-<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.12.1" />
-<meta property="og:image" content="icon.png?v=2026.12.12.1" />
+<meta name="theme-color" content="#151d27" />
+<meta name="description" content="JeppViewer Charts — mappa live, traffico VATSIM, meteo, piano SimBrief e chart Jeppesen in un'unica app in stile Navigraph." />
+<title>JeppViewer Charts</title>
+<link rel="icon" type="image/png" href="icon.png?v=2026.12.26.2" />
+<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.26.2" />
+<meta property="og:image" content="icon.png?v=2026.12.26.2" />
 <link rel="stylesheet" href="vendor/maplibre-gl.css" />
-<link rel="stylesheet" href="styles.css?v=2026.12.25.1" />
+<link rel="stylesheet" href="styles.css?v=2026.12.26.2" />
 </head>
 <body>
-<div class="app">
-  <header class="topbar">
-    <div class="brand" id="brand">
-      <img class="bm" src="icon.png?v=2026.12.12.1" alt="JeppViewer" width="28" height="28" />
-      <span class="bt">Jepp<em>Viewer</em></span>
-      <span class="bt-sub">Live Map</span>
-    </div>
-    <div class="omni">
-      <span class="omni-ico">⌕</span>
-      <input id="omni" placeholder="Aeroporto, città o callsign…" autocomplete="off" spellcheck="false" />
-      <div class="omni-out hidden" id="omni-out"></div>
+<div class="app" id="app">
+  <header class="titlebar">
+    <div class="tb-title" id="brand">
+      <svg class="tb-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2f7df6"/><path d="M16 5c1 0 1.7 1.2 1.8 3l.5 6.1 9.2 5.4c.7.4 1 .9 1 1.6v1.5l-9.9-2.1.4 6.3 3.3 2.3c.4.3.6.6.6 1.1v1L16 28.7l-6.9 1.5v-1c0-.5.2-.8.6-1.1l3.3-2.3.4-6.3-9.9 2.1v-1.5c0-.7.3-1.2 1-1.6l9.2-5.4.5-6.1C14.3 6.2 15 5 16 5z" fill="#fff"/></svg>
+      <span class="tb-name">JeppViewer <b>Charts</b></span>
     </div>
     <div class="tb-right">
       <span class="chip" id="chip-net">—</span>
@@ -32,51 +26,117 @@
     </div>
   </header>
 
+  <nav class="rail" id="rail" aria-label="Sezioni">
+    <button class="rail-i" data-tab="cerca" title="Cerca">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.6 4.6"/></svg><span>Cerca</span>
+    </button>
+    <button class="rail-i" data-tab="volo" title="Voli">
+      <svg viewBox="0 0 64 64" class="fill"><path d="M32 3c2.2 0 3.6 2.6 3.9 6.6l1.2 13.2 21.6 12.6c1.6.9 2.3 2.2 2.3 3.7v3.4L37 37.6l.9 14.7 7.6 5.4c.9.7 1.4 1.5 1.4 2.6v2.2L32 60.1 17.1 62.5v-2.2c0-1.1.5-1.9 1.4-2.6l7.6-5.4.9-14.7L4 42.5v-3.4c0-1.5.7-2.8 2.3-3.7l21.6-12.6 1.2-13.2C29.4 5.6 29.8 3 32 3z"/></svg><span>Voli</span>
+    </button>
+    <button class="rail-i" data-tab="aeroporti" title="Aeroporti">
+      <svg viewBox="0 0 24 24"><path d="M12 21V9"/><path d="M8.5 9h7L14.5 4h-5L8.5 9z"/><path d="M6 4.5h12"/><path d="M7 21h10"/><path d="M9.5 13h5"/></svg><span>Aeroporti</span>
+    </button>
+    <button class="rail-i" data-tab="pin" title="Pin">
+      <svg viewBox="0 0 24 24" class="fill"><path d="M14.2 3l6.8 6.8-2 2-1.1-.3-3.9 3.9.3 3.7-1.9 1.9-4.2-4.2L3 21l-1-1 4.2-5.2L2 10.6 3.9 8.7l3.7.3 3.9-3.9L11.2 4l3-1z"/></svg><span>Pin</span>
+    </button>
+    <button class="rail-i" data-tab="traffico" title="Traffico">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 12l6.3-6.3"/></svg><span>Traffico</span>
+    </button>
+    <button class="rail-i" data-tab="meteo" title="Meteo">
+      <svg viewBox="0 0 24 24" class="fill"><path d="M7 18.5h10a4.2 4.2 0 0 0 .6-8.35A5.6 5.6 0 0 0 6.7 9.6 4.5 4.5 0 0 0 7 18.5z"/></svg><span>Meteo</span>
+    </button>
+    <div class="rail-sp"></div>
+    <button class="rail-i" data-tab="setup" title="Setup">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"/></svg><span>Setup</span>
+    </button>
+  </nav>
+
   <aside class="panel" id="panel"></aside>
 
-  <main class="mapwrap">
+  <main class="mapwrap" id="mapwrap">
     <div id="map"></div>
-    <div class="map-ui">
-      <div class="layers" id="layers">
-        <div class="lh">Mappa</div>
-        <div class="bases" id="bases"></div>
-        <div class="lh">Livelli</div>
-        <div class="toggles" id="toggles"></div>
-        <div class="radar-bar hidden" id="radar-bar">
-          <button id="radar-play" title="Play / pausa">❚❚</button>
-          <span id="radar-time">—</span>
-        </div>
+    <div class="routebar" id="routebar"></div>
+    <div class="map-tools" id="map-tools">
+      <div class="mt-row" id="mt-row">
+        <button class="mt-b" data-mt="route" title="Rotta pianificata">
+          <svg viewBox="0 0 24 24"><circle cx="5" cy="19" r="2" class="fill"/><circle cx="19" cy="5" r="2" class="fill"/><path d="M6.5 17.5L17.5 6.5" stroke-dasharray="1 3.4"/></svg><span>Rotta</span>
+        </button>
+        <button class="mt-b" data-mt="weather" title="Meteo sulla mappa">
+          <svg viewBox="0 0 24 24" class="fill"><path d="M7 18.5h10a4.2 4.2 0 0 0 .6-8.35A5.6 5.6 0 0 0 6.7 9.6 4.5 4.5 0 0 0 7 18.5z"/></svg><span>Meteo</span>
+        </button>
+        <button class="mt-b" data-mt="traffic" title="Traffico live">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 12l6.3-6.3"/></svg><span>Traffico</span>
+        </button>
+        <button class="mt-b" data-mt="pin" title="Pinboard">
+          <svg viewBox="0 0 24 24" class="fill"><path d="M14.2 3l6.8 6.8-2 2-1.1-.3-3.9 3.9.3 3.7-1.9 1.9-4.2-4.2L3 21l-1-1 4.2-5.2L2 10.6 3.9 8.7l3.7.3 3.9-3.9L11.2 4l3-1z"/></svg><span>Pin</span>
+        </button>
       </div>
-      <div class="zoomer">
-        <button data-zoom="in" aria-label="Zoom avanti">+</button>
-        <button data-zoom="out" aria-label="Zoom indietro">−</button>
+      <div class="mt-col">
+        <button class="mt-big" id="btn-preset" data-mt="presets" title="Stile mappa">VFR</button>
+        <button class="mt-ic" data-mt="layers" title="Livelli">
+          <svg viewBox="0 0 24 24" class="fill"><path d="M12 3l9 4.6-9 4.6-9-4.6L12 3zm0 9.4l9 4.6-9 4.6-9-4.6 9-4.6z"/></svg>
+        </button>
+        <button class="mt-ic" data-mt="style" title="Mappa chiara / scura">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6M5.2 5.2l1.8 1.8M17 17l1.8 1.8M18.8 5.2L17 7M7 17l-1.8 1.8"/></svg>
+        </button>
+        <button class="mt-ic" data-mt="profilo" title="Inquadra la rotta">
+          <svg viewBox="0 0 24 24" class="fill"><path d="M2.5 20l7.2-13.5 4.3 6.5 2.2-3.4L21.5 20h-19z"/></svg>
+        </button>
+      </div>
+      <div class="mt-pop hidden" id="mt-pop"></div>
+    </div>
+    <div class="map-zoom">
+      <button id="mz-loc" title="Centra sull'aereo" aria-label="Centra sull'aereo">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5"/><circle cx="12" cy="12" r="1.4" class="fill"/></svg>
+      </button>
+      <div class="mz-grp">
+        <button data-zoom="in" title="Ingrandisci" aria-label="Ingrandisci">+</button>
+        <button data-zoom="out" title="Riduci" aria-label="Riduci">−</button>
+        <button id="mz-north" title="Nord su" aria-label="Nord su">
+          <svg viewBox="0 0 24 24"><path d="M12 3l4.4 15.2L12 15.4 7.6 18.2 12 3z" fill="#e5484d"/><path d="M12 21l-4.4-2.8L12 15.4l4.4 2.8L12 21z" fill="#fff"/></svg>
+        </button>
       </div>
     </div>
+    <div class="scalebox" id="scalebox"></div>
+    <div class="pinboard hidden" id="pinboard"></div>
     <div class="hud hidden" id="hud"></div>
     <div class="detail hidden" id="detail"></div>
     <div class="apt-card hidden" id="apt-card"></div>
-  </main>
-</div>
 
-<div class="viewer hidden" id="viewer">
-  <div class="viewer-h">
-    <div id="viewer-t">Chart</div>
-    <span class="cv-flag hidden" id="cv-flag"></span>
-    <button id="cv-center" title="Centra sull'aereo" aria-label="Centra sull'aereo">✈</button>
-    <button id="cv-zout" title="Riduci" aria-label="Riduci">−</button>
-    <button id="cv-zin" title="Ingrandisci" aria-label="Ingrandisci">+</button>
-    <button id="cv-fit" title="Adatta alla finestra" aria-label="Adatta alla finestra">⤢</button>
-    <a id="viewer-open" href="#" target="_blank" rel="noopener">Apri ↗</a>
-    <button id="viewer-x" data-close-viewer aria-label="Chiudi">✕</button>
-  </div>
-  <div class="cv-wrap" id="cv-wrap">
-    <div class="cv-stage" id="cv-stage">
-      <canvas id="cv-canvas"></canvas>
-      <svg class="cv-track" id="cv-track" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"></svg>
+    <div class="viewer hidden" id="viewer">
+      <div class="vw-title">
+        <span class="cv-flag hidden" id="cv-flag"></span>
+        <div id="viewer-t">Chart</div>
+      </div>
+      <div class="vw-tools">
+        <button id="cv-pin" title="Fissa nella pinboard" aria-label="Fissa nella pinboard">
+          <svg viewBox="0 0 24 24" class="fill"><path d="M14.2 3l6.8 6.8-2 2-1.1-.3-3.9 3.9.3 3.7-1.9 1.9-4.2-4.2L3 21l-1-1 4.2-5.2L2 10.6 3.9 8.7l3.7.3 3.9-3.9L11.2 4l3-1z"/></svg>
+        </button>
+        <button id="cv-center" title="Segui l'aereo" aria-label="Segui l'aereo">
+          <svg viewBox="0 0 64 64" class="fill"><path d="M32 3c2.2 0 3.6 2.6 3.9 6.6l1.2 13.2 21.6 12.6c1.6.9 2.3 2.2 2.3 3.7v3.4L37 37.6l.9 14.7 7.6 5.4c.9.7 1.4 1.5 1.4 2.6v2.2L32 60.1 17.1 62.5v-2.2c0-1.1.5-1.9 1.4-2.6l7.6-5.4.9-14.7L4 42.5v-3.4c0-1.5.7-2.8 2.3-3.7l21.6-12.6 1.2-13.2C29.4 5.6 29.8 3 32 3z"/></svg>
+        </button>
+        <span class="vw-sep"></span>
+        <button id="cv-zout" title="Riduci" aria-label="Riduci">−</button>
+        <button id="cv-zin" title="Ingrandisci" aria-label="Ingrandisci">+</button>
+        <button id="cv-fit" title="Adatta alla finestra" aria-label="Adatta">
+          <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        </button>
+        <span class="vw-sep"></span>
+        <a id="viewer-open" href="#" target="_blank" rel="noopener" title="Apri il PDF" aria-label="Apri il PDF">
+          <svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/></svg>
+        </a>
+        <button id="viewer-x" data-close-viewer title="Chiudi" aria-label="Chiudi">✕</button>
+      </div>
+      <div class="cv-wrap" id="cv-wrap">
+        <div class="cv-stage" id="cv-stage">
+          <canvas id="cv-canvas"></canvas>
+          <svg class="cv-track" id="cv-track" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"></svg>
+        </div>
+        <div class="cv-plane hidden" id="cv-plane"></div>
+        <div class="cv-note hidden" id="cv-note"></div>
+      </div>
     </div>
-    <div class="cv-plane hidden" id="cv-plane"></div>
-    <div class="cv-note hidden" id="cv-note"></div>
-  </div>
+  </main>
 </div>
 
 <div class="auth hidden" id="auth"></div>
@@ -84,6 +144,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="vendor/pdf.min.js"></script>
-<script src="app.js?v=2026.12.25.1"></script>
+<script src="app.js?v=2026.12.26.2"></script>
 </body>
 </html>
