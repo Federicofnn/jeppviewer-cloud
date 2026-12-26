@@ -2221,6 +2221,7 @@
       await ensureAirports([r.plan.origin, r.plan.dest]);
       drawPlan();
       setAirportMarks(S.live.flight);
+      if (!S.live.flight && S.map) setTimeout(() => { try { fitPlan(); } catch (e) {} }, 350);
       if (S.tab === "piano" || S.tab === "volo") renderPanel();
     } catch (e) {
       /* SimBrief non raggiungibile: si resta senza piano, nessun errore */
