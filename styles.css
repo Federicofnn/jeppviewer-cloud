@@ -283,7 +283,7 @@ body.map-dark .sc-attr em{color:#ff8f8f}
 .cv-plane{position:absolute;left:0;top:0;width:40px;height:40px;z-index:6;pointer-events:none;filter:drop-shadow(0 2px 4px rgba(0,0,0,.55));will-change:transform}
 .cv-plane svg{display:block;width:100%;height:100%}
 .cv-note{
-  position:absolute;left:50%;bottom:52px;transform:translateX(-50%);z-index:7;background:rgba(27,36,52,.95);
+  position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:7;background:rgba(27,36,52,.95);
   border:1px solid #33445e;border-radius:999px;padding:6px 12px;font-size:11px;color:#d5e2f2;
   white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis
 }
@@ -292,6 +292,33 @@ body.map-dark .sc-attr em{color:#ff8f8f}
 .cv-flag.warn{color:#ffd699;border-color:#6b4a18;background:#2a1f0c}
 body.viewing .routebar,body.viewing .map-tools,body.viewing .map-zoom,body.viewing .scalebox,
 body.viewing .hud,body.viewing .detail,body.viewing .apt-card{display:none}
+
+/* caricamento chart */
+.cv-load{position:absolute;inset:0;z-index:7;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:rgba(21,29,39,.55);pointer-events:none}
+.cv-load i{width:26px;height:26px;border-radius:50%;border:2.5px solid #2f415c;border-top-color:#4a9eff;animation:cv-spin .8s linear infinite}
+.cv-load span{font-size:11px;font-weight:600;color:#d5e2f2;background:rgba(21,29,39,.85);padding:3px 9px;border-radius:999px}
+@keyframes cv-spin{to{transform:rotate(360deg)}}
+
+/* barra chart in basso (stile Navigraph): codici aeroporto + chip delle chart */
+.vw-bar{flex:0 0 auto;display:flex;align-items:stretch;gap:3px;height:58px;padding:6px 5px 7px;background:#1c2638;border-top:1px solid #2c3b54;position:relative;z-index:5}
+.vw-bar.fold{height:30px;padding:2px 6px;align-items:center}
+.vw-bar-btn{flex:0 0 auto;width:32px;display:grid;place-items:center;background:transparent;border:0;border-radius:6px;color:#aebfd8;cursor:pointer}
+.vw-bar-btn:hover{background:#27354c;color:#fff}
+.vw-bar-btn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;transition:transform .15s}
+.vw-bar.fold .vw-bar-btn#vw-bar-toggle{display:none}
+.vw-bar.fold .vw-bar-fold svg{transform:rotate(180deg)}
+.vw-bar-scroll{flex:1 1 auto;min-width:0;display:flex;align-items:stretch;gap:6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-right:8px}
+.vw-bar-scroll::-webkit-scrollbar{display:none}
+.vw-bar-scroll.hidden{display:none}
+.vb-grp{flex:0 0 auto;display:flex;align-items:center;padding:0 5px 0 6px;font-size:12.5px;font-weight:800;letter-spacing:.3px;color:#eaf0f9;white-space:nowrap}
+.vb-wait{flex:0 0 auto;display:flex;align-items:center;font-size:10.5px;color:#8096b3;padding:0 8px;white-space:nowrap}
+.vb-chip{flex:0 0 auto;display:flex;align-items:center;gap:7px;min-width:112px;max-width:186px;padding:4px 7px 4px 10px;border-radius:6px;background:#26334b;border:1px solid #3a4b66;border-top:2.5px solid var(--g,#3d8bfd);color:#eef4fc;cursor:pointer;text-align:left;font-family:inherit}
+.vb-chip:hover{background:#2e3e5a;border-color:#4b6184;border-top-color:var(--g,#3d8bfd)}
+.vb-chip.on{background:#1f4a7d;border-color:#3f7fc4;border-top-color:#4a9eff;box-shadow:0 0 0 1px rgba(74,158,255,.25)}
+.vb-t{flex:1 1 auto;min-width:0;font-size:10.5px;font-weight:700;line-height:1.2;text-transform:uppercase;letter-spacing:.1px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.vb-idx{font-weight:800;color:#93c5fd;margin-right:2px}
+.vb-ic{flex:0 0 auto;width:20px;height:20px;display:grid;place-items:center;color:#dfe9f7;opacity:.9}
+.vb-ic svg{width:15px;height:15px;fill:currentColor}
 
 /* --------------------------- popup mappa --------------------------- */
 .detail{
@@ -491,6 +518,7 @@ body.bare .app{display:block;height:100dvh;width:100vw}
 body.bare .mapwrap{position:fixed;inset:0;background:#151d27}
 body.bare #map{visibility:hidden}
 body.bare .viewer{background:#151d27}
+body.bare .cv-note{display:none}
 
 /* ----------------------------- responsive -------------------------- */
 @media(max-width:900px){
@@ -526,5 +554,13 @@ body.bare .viewer{background:#151d27}
   .vw-tools{gap:1px;padding:2px}
   .vw-tools button,.vw-tools a{width:29px;height:28px}
   .vw-tools .vw-sep,.vw-tools #cv-fit,.vw-tools #viewer-open{display:none}
-  .cv-note{bottom:60px}
+  .cv-note{bottom:10px}
+  .vw-bar{height:62px;padding:6px 3px 7px;gap:1px}
+  .vw-bar-btn{width:28px}
+  .vw-bar-scroll{gap:5px;padding-right:6px}
+  .vb-grp{font-size:12px;padding:0 3px 0 5px}
+  .vb-chip{min-width:126px;max-width:170px;padding:4px 6px 4px 8px;gap:5px}
+  .vb-t{font-size:10px}
+  .vb-ic{width:17px;height:17px}
+  .vb-ic svg{width:13px;height:13px}
 }

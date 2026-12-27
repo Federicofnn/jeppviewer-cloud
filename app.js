@@ -31,7 +31,7 @@
       method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
-      cache: "no-store",
+      cache: opts.cache || "no-store",
     });
     let j = {};
     try { j = await res.json(); } catch (e) {}
@@ -105,7 +105,8 @@
     metarNear: [], photos: {}, aptIcao: "", aptKeyCard: "", aptClosed: "",
     aptLayout: {}, aptLayoutKey: "", standMarkers: [], layoutTimer: null,
     radarHost: "", radarFrames: [], radarIdx: 0, radarTimer: null,
-    charts: null, chartsIcao: "", geo: {}, metarIcao: "", metarSel: null, airac: null,
+    charts: null, chartsIcao: "", chartsCache: {}, barWait: {}, geo: {}, metarIcao: "", metarSel: null, airac: null,
+    aptResolved: null, layoutRetry: null,
     logbook: [], flightDetail: null,
     connections: [], connBusy: false, syncBusy: false, elevLink: null, elevTimer: null, connMsg: "", connVlUser: "",
     trfQuery: "", atcQuery: "", atcType: "", omniItems: [],
@@ -116,10 +117,10 @@
   /* ---------------------------- basemaps ------------------------------- */
   const GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
   const BASES = {
-    vfr:    { label: "VFR",       style: "https://tiles.openfreemap.org/styles/positron", light: true },
-    ifr:    { label: "LOW<br>IFR", style: "https://tiles.openfreemap.org/styles/positron", light: true },
-    dark:   { label: "SCURO",     style: "https://tiles.openfreemap.org/styles/dark" },
-    street: { label: "STRADE",    style: "https://tiles.openfreemap.org/styles/liberty" },
+    vfr:    { label: "VFR",       local: "positron", style: "https://tiles.openfreemap.org/styles/positron", light: true },
+    ifr:    { label: "LOW<br>IFR", local: "positron", style: "https://tiles.openfreemap.org/styles/positron", light: true },
+    dark:   { label: "SCURO",     local: "dark",     style: "https://tiles.openfreemap.org/styles/dark" },
+    street: { label: "STRADE",    local: "liberty",  style: "https://tiles.openfreemap.org/styles/liberty" },
     sat:    { label: "SAT",       raster: { tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], maxzoom: 14 } },
     topo:   { label: "TERRENO",   raster: { tiles: ["https://a.tile.opentopomap.org/{z}/{x}/{y}.png"], maxzoom: 13 } },
   };
@@ -154,9 +155,28 @@
   const atcType = (c) => ATC_TYPES[(c && c.type) || "OTHER"] || ATC_TYPES.OTHER;
   const allAtc = () => S.atc || [];
 
+  function cachedTilesUrl() {
+    try {
+      const o = JSON.parse(localStorage.getItem("jv_omt_tiles") || "null");
+      if (o && o.u && Date.now() - (o.at || 0) < 12 * 864e5) return o.u;
+    } catch (e) {}
+    return "";
+  }
+
   function styleFor(key) {
     const b = BASES[key] || BASES.dark;
-    if (!b.raster) return b.style;
+    if (!b.raster) {
+      /* stile incluso in vendor/basemaps.js: la mappa parte senza aspettare la rete */
+      const st = b.local && window.JV_BASEMAPS && window.JV_BASEMAPS[b.local];
+      if (st) {
+        const copy = JSON.parse(JSON.stringify(st));
+        const src = copy.sources && copy.sources.openmaptiles;
+        const u = cachedTilesUrl();
+        if (src) src.tiles = [u || window.JV_OMT_TILES || (src.tiles && src.tiles[0])];
+        return copy;
+      }
+      return b.style;
+    }
     return {
       version: 8,
       glyphs: GLYPHS,
@@ -174,9 +194,10 @@
       center: [9.5, 44.5],
       zoom: 4.3,
       minZoom: 1.5,
-      maxZoom: 16,
+      maxZoom: 17,
       dragRotate: false,
       attributionControl: false,
+      fadeDuration: 0,
     });
     S.map = m;
     m.on("style.load", onStyleLoad);
@@ -472,26 +493,39 @@
           "line-opacity": 0.96,
         },
       });
-    if (!has("apt-runway-case"))
+    /* Piste: solo le nostre linee (OurAirports), non i tile. Nei tile OSM le
+       piste a volte sono anelli (bordi) e si vedevano tre righe per pista. */
+    if (!m.getSource("rwy-ours")) m.addSource("rwy-ours", { type: "geojson", data: empty });
+    if (!has("rwy-ours-case"))
       m.addLayer({
-        id: "apt-runway-case", type: "line", source: omt, "source-layer": "aeroway", minzoom: 10.4,
-        filter: ["==", ["get", "class"], "runway"],
-        layout: { "line-cap": "round", "line-join": "round" },
+        id: "rwy-ours-case", type: "line", source: "rwy-ours", minzoom: 10.2,
+        layout: { "line-cap": "butt", "line-join": "round" },
         paint: {
-          "line-color": "#202a37",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 10.4, 2.4, 12, 4, 14, 7.2, 17, 11.6],
-          "line-opacity": 0.85,
+          "line-color": "#96a4b6",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10.2, 2.8, 12, 5, 14, 9.6, 17, 16.6],
+          "line-opacity": 0.95,
         },
       });
-    if (!has("apt-runway"))
+    if (!has("rwy-ours"))
       m.addLayer({
-        id: "apt-runway", type: "line", source: omt, "source-layer": "aeroway", minzoom: 10.4,
-        filter: ["==", ["get", "class"], "runway"],
-        layout: { "line-cap": "round", "line-join": "round" },
+        id: "rwy-ours", type: "line", source: "rwy-ours", minzoom: 10.2,
+        layout: { "line-cap": "butt", "line-join": "round" },
         paint: {
-          "line-color": "#8d99aa",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 10.4, 1.6, 12, 2.8, 14, 5, 17, 8.4],
-          "line-opacity": 0.95,
+          "line-color": "#5d6d82",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 10.2, 1.8, 12, 3.5, 14, 7.2, 17, 12.8],
+          "line-opacity": 0.98,
+        },
+      });
+    /* Linea centrale tratteggiata, come sui diagrammi aeroportuali. */
+    if (!has("rwy-ours-dash"))
+      m.addLayer({
+        id: "rwy-ours-dash", type: "line", source: "rwy-ours", minzoom: 11.6,
+        layout: { "line-cap": "butt", "line-join": "round" },
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 11.6, 0.6, 14, 1.4, 17, 2.4],
+          "line-dasharray": [3, 2.4],
+          "line-opacity": 0.92,
         },
       });
     /* Il basemap scrive i numeri di pista con i due capi attaccati ("16L/34R"):
@@ -604,8 +638,10 @@
     setP("apt-apron", "fill-color", C.apron);
     setP("apt-taxiway-case", "line-color", C.twyCase);
     setP("apt-taxiway", "line-color", C.twy);
-    setP("apt-runway-case", "line-color", C.rwyCase);
-    setP("apt-runway", "line-color", C.rwy);
+    setP("rwy-ours-case", "line-color", C.rwyCase);
+    setP("rwy-ours", "line-color", C.rwy);
+    setP("rwy-ours-dash", "line-color", light ? "#ffffff" : "#0b1220");
+    setP("rwy-ours-dash", "line-opacity", light ? 0.92 : 0.55);
     setP("apt-rwy-end", "text-color", C.rwyTxt); setP("apt-rwy-end", "text-halo-color", C.rwyHalo);
     setP("apt-taxi-lbl", "text-color", C.taxiTxt); setP("apt-taxi-lbl", "text-halo-color", C.taxiHalo);
     setP("apt-name", "text-color", C.aptName); setP("apt-name", "text-halo-color", C.aptHalo);
@@ -626,6 +662,22 @@
     return "omt";
   }
 
+  /* Se OpenFreeMap pubblica una build nuova si aggiorna l'indirizzo dei tile;
+     quello incluso nell'app resta valido come riserva. */
+  async function refreshOmtTiles() {
+    try {
+      const r = await fetch("https://tiles.openfreemap.org/planet");
+      if (!r.ok) return;
+      const j = await r.json();
+      const u = j && j.tiles && j.tiles[0];
+      if (!u || u === window.JV_OMT_TILES) return;
+      window.JV_OMT_TILES = u;
+      try { localStorage.setItem("jv_omt_tiles", JSON.stringify({ u: u, at: Date.now() })); } catch (e) {}
+      const src = S.map && S.mapReady && S.map.getSource("openmaptiles");
+      if (src && src.setTiles) src.setTiles([u]);
+    } catch (e) {}
+  }
+
   function refreshMapData() {
     drawTraffic();
     drawMetar();
@@ -643,7 +695,8 @@
     try { localStorage.setItem("jv_base", key); } catch (e) {}
     buildLayerUI();
     if (!S.map) return;
-    S.map.setStyle(styleFor(key));
+    /* diff:false rifà lo stile da zero: style.load riparte e rimette i nostri layer */
+    S.map.setStyle(styleFor(key), { diff: false });
   }
 
   function buildLayerUI() {
@@ -1190,7 +1243,7 @@
   /* Piste in vista: si leggono le feature del source vettoriale (funziona
      anche mentre si trascina la mappa e per qualunque aeroporto del mondo). */
   function runwaysInView() {
-    if (!S.map || !S.map.getLayer("apt-runway")) return [];
+    if (!S.map) return [];
     try {
       const omt = omtSourceId();
       if (!omt) return [];
@@ -1267,51 +1320,150 @@
   function setStands(list) {
     clearStands();
     if (!S.map || !S.show.gates) return;
-    if (S.map.getZoom() < 12.6) return;
+    const z = S.map.getZoom();
+    if (z < 12.6) return;
+    /* lontano: solo puntini; da vicino anche il numero della piazzola */
+    const showRef = z >= 13.9;
     (list || []).slice(0, 1200).forEach((st) => {
       if (!isFinite(st.lat) || !isFinite(st.lon)) return;
       const el = document.createElement("div");
-      el.className = st.ref ? "stand" : "stand dot";
-      if (st.ref) el.textContent = st.ref;
+      if (st.ref && showRef) { el.className = "stand"; el.textContent = st.ref; }
+      else el.className = "stand dot";
       S.standMarkers.push(new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat([st.lon, st.lat]).addTo(S.map));
     });
+  }
+
+  function setRunwayOur(lines) {
+    const src = S.map && S.map.getSource("rwy-ours");
+    if (!src) return;
+    const feats = [];
+    (lines || []).forEach((ln) => {
+      if (!ln || !ln.a || !ln.b) return;
+      if (![ln.a[0], ln.a[1], ln.b[0], ln.b[1]].every(isFinite)) return;
+      feats.push({
+        type: "Feature",
+        geometry: { type: "LineString", coordinates: [[ln.a[1], ln.a[0]], [ln.b[1], ln.b[0]]] },
+        properties: { ref: ln.ref || "" },
+      });
+    });
+    src.setData({ type: "FeatureCollection", features: feats });
+  }
+
+  /* Piste dai tile, tenendo solo le linee dritte (gli anelli sono i bordi
+     della pista e non vanno disegnati). Serve solo come riempitivo veloce
+     prima che arrivi OurAirports. */
+  function ourRunwaysFromTiles() {
+    const out = [];
+    if (!S.map) return out;
+    try {
+      const feats = S.map.querySourceFeatures(omtSourceId(), {
+        sourceLayer: "aeroway",
+        filter: ["all", ["==", ["get", "class"], "runway"], ["has", "ref"]],
+      });
+      const seen = {};
+      for (const f of feats) {
+        const g = f.geometry || {};
+        const lines = g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : [];
+        for (const ln of lines) {
+          if (!ln || ln.length < 2) continue;
+          const a = ln[0], b = ln[ln.length - 1];
+          if (Math.abs(a[0] - b[0]) < 1e-5 && Math.abs(a[1] - b[1]) < 1e-5) continue; /* anello */
+          const k1 = a[0].toFixed(4) + "," + a[1].toFixed(4) + ">" + b[0].toFixed(4) + "," + b[1].toFixed(4);
+          const k2 = b[0].toFixed(4) + "," + b[1].toFixed(4) + ">" + a[0].toFixed(4) + "," + a[1].toFixed(4);
+          if (seen[k1] || seen[k2]) continue;
+          seen[k1] = seen[k2] = 1;
+          out.push({ a: [a[1], a[0]], b: [b[1], b[0]], ref: String(f.properties.ref || "") });
+        }
+      }
+    } catch (e) { return out; }
+    return out;
+  }
+
+  /* Testate reciproche (16L / 34R) -> linea di pista, pronta senza tile. */
+  function runwayLinesFromEnds(ends) {
+    const list = (ends || []).filter((e) => e && e.ref && isFinite(e.lat) && isFinite(e.lon));
+    const used = {};
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      if (used[i]) continue;
+      const a = rwyDesignator(list[i].ref);
+      if (!a) continue;
+      const rec = rwyReciprocal(a);
+      let j = -1;
+      for (let k = i + 1; k < list.length; k++) {
+        if (used[k] || rwyDesignator(list[k].ref) !== rec) continue;
+        if (j < 0 || gcDist(list[i].lat, list[i].lon, list[k].lat, list[k].lon) < gcDist(list[i].lat, list[i].lon, list[j].lat, list[j].lon)) j = k;
+      }
+      if (j < 0) continue;
+      used[i] = used[j] = 1;
+      out.push({ a: [list[i].lat, list[i].lon], b: [list[j].lat, list[j].lon], ref: a + "/" + rec });
+    }
+    return out;
   }
 
   async function loadAirportLayout(force) {
     if (!S.map || !S.mapReady) return;
     if (!S.show.gates) {
       setRunwayEnds([]);
+      setRunwayOur([]);
       clearStands();
       S.aptLayoutKey = "";
       return;
     }
     const z = S.map.getZoom();
-    if (z < 11.4) {
+    if (z < 10.6) {
       setRunwayEnds([]);
+      setRunwayOur([]);
       clearStands();
       S.aptLayoutKey = "";
       return;
     }
-    const apt = airportNearCenter();
-    if (!apt) return;
-    const nowMs = Date.now();
-    if (!force && nowMs - (S.layoutAt || 0) < 4000) return;
     const c = S.map.getCenter();
-    const key = (apt.icao || apt.name || "?") + "@" + c.lat.toFixed(1) + "," + c.lng.toFixed(1) + (z >= 12.6 ? "|gate" : "|rwy");
+    const apt = airportNearCenter();
+    const gate = z >= 12.6;
+    const gateRef = z >= 13.9;
+    const key = ((apt && (apt.icao || apt.name)) || "?") + "@" + c.lat.toFixed(1) + "," + c.lng.toFixed(1) + (gate ? (gateRef ? "|gate2" : "|gate") : "|rwy");
     if (!force && key === S.aptLayoutKey) {
-      if (z >= 12.6 && !S.standMarkers.length && S.aptLayout[key]) setStands(S.aptLayout[key].stands);
+      if (gate && !S.standMarkers.length && S.aptLayout[key]) setStands(S.aptLayout[key].stands);
+      return;
+    }
+    const nowMs = Date.now();
+    if (!force && nowMs - (S.layoutAt || 0) < 1200) {
+      clearTimeout(S.layoutRetry);
+      S.layoutRetry = setTimeout(() => loadAirportLayout(false), 1300);
       return;
     }
     S.aptLayoutKey = key;
     S.layoutAt = nowMs;
+    clearTimeout(S.layoutRetry);
     try {
       /* intanto le testate si leggono dai dati vettoriali: etichette subito,
-         poi Overpass aggiunge i gate e le piste mancanti. */
+         poi OurAirports aggiunge piste e testate vere. */
       setRunwayEnds(buildRunwayEnds(linesFromTiles()));
-      const r = await api(
-        "/api/runways?lat=" + c.lat.toFixed(3) + "&lon=" + c.lng.toFixed(3) + "&r=3200" +
-          "&icao=" + encodeURIComponent(apt.icao || ""),
-      );
+      setRunwayOur(ourRunwaysFromTiles());
+      const q = "/api/runways?lat=" + c.lat.toFixed(3) + "&lon=" + c.lng.toFixed(3) + "&r=3200" +
+          "&icao=" + encodeURIComponent((apt && apt.icao) || "");
+      /* 1) solo piste: risposta immediata, la vista aeroporto si disegna subito */
+      try {
+        const re = await api(q + "&ends=1", { cache: "default" });
+        if (S.aptLayoutKey !== key) return;
+        if (re && re.ok && re.ends && re.ends.length) {
+          setRunwayEnds(
+            re.ends
+              .filter((e) => isFinite(e.lat) && isFinite(e.lon) && e.ref)
+              .map((e) => ({ type: "Feature", geometry: { type: "Point", coordinates: [e.lon, e.lat] }, properties: { ref: e.ref } })),
+          );
+          const lines0 = runwayLinesFromEnds(re.ends);
+          if (lines0.length) setRunwayOur(lines0);
+          if (re.icao) {
+            S.aptResolved = { icao: re.icao, lat: c.lat, lon: c.lng, at: nowMs };
+            if (!S.apt[re.icao]) S.apt[re.icao] = { id: re.icao, lat: c.lat, lon: c.lng, name: "" };
+            updateAirportCard();
+          }
+        }
+      } catch (e) {}
+      /* 2) gate e piste complete (Overpass): arrivano dopo, senza bloccare */
+      const r = await api(q, { cache: "default" });
       if (!r || !r.ok) return;
       if (S.aptLayoutKey !== key) return;
       /* OurAirports dà le due testate con numero e coordinate esatte: è la
@@ -1326,12 +1478,19 @@
               properties: { ref: e.ref },
             })),
         );
+        const lines = runwayLinesFromEnds(r.ends);
+        if (lines.length) setRunwayOur(lines);
       } else {
         const apiEnds = buildRunwayEnds(r.lines || []);
         if (apiEnds.length) setRunwayEnds(apiEnds);
       }
       S.aptLayout[key] = { stands: r.stands || [] };
-      setStands(r.stands || []);
+      if (r.icao) {
+        S.aptResolved = { icao: r.icao, lat: c.lat, lon: c.lng, at: nowMs };
+        if (!S.apt[r.icao]) S.apt[r.icao] = { id: r.icao, lat: c.lat, lon: c.lng, name: "" };
+        updateAirportCard();
+      }
+      if (gate) setStands(r.stands || []);
     } catch (e) {
       /* Overpass lento o giù: restano le testate dalle mappe vettoriali */
       setRunwayEnds(buildRunwayEnds(linesFromTiles()));
@@ -1484,7 +1643,14 @@
       S.aptClosed = "";
       return;
     }
-    const apt = airportUnderCenter();
+    let apt = airportUnderCenter();
+    if (!apt && S.aptResolved && S.aptResolved.icao) {
+      const cc = S.map.getCenter();
+      if (gcDist(cc.lat, cc.lng, S.aptResolved.lat, S.aptResolved.lon) < 9) {
+        const inf = S.apt[S.aptResolved.icao] || {};
+        apt = { icao: S.aptResolved.icao, name: inf.name || "" };
+      }
+    }
     if (!apt) { card.classList.add("hidden"); S.aptIcao = ""; return; }
     if (S.aptClosed && S.aptClosed === (apt.icao || apt.name)) { card.classList.add("hidden"); return; }
     const rw = runwaysInView();
@@ -2222,6 +2388,7 @@
       drawPlan();
       setAirportMarks(S.live.flight);
       if (!S.live.flight && S.map) setTimeout(() => { try { fitPlan(); } catch (e) {} }, 350);
+      if (CV.fileId) { renderChartBar(); prefetchAround(CV.fileId, CV.icao); }
       if (S.tab === "piano" || S.tab === "volo") renderPanel();
     } catch (e) {
       /* SimBrief non raggiungibile: si resta senza piano, nessun errore */
@@ -2231,7 +2398,7 @@
   /* -------------------------------- chart ------------------------------ */
   function chartGroup(c) {
     const p = ((c.proc || "") + " " + (c.index || "")).toUpperCase();
-    if (/AIRPORT BRIEFING|\bGENERAL\b|\bGEN\b/.test(p)) return "Generale";
+    if (/AIRPORT BRIEFING|\bGENERAL\b|\bGEN\b|\bWORKS?\b|\bWIP\b/.test(p)) return "Generale";
     if (/\bSID\b|\bDEPS?\b|DEPARTURE/.test(p)) return "SID / Partenze";
     if (/\bSTAR\b|\bARRS?\b|ARRIVAL/.test(p)) return "STAR / Arrivi";
     if (/ILS|APPROACH|\bRNAV|\bVOR\b|\bNDB\b|\bLOC\b|\bRNP\b|\bGLS\b|VISUAL/.test(p)) return "Avvicinamenti";
@@ -2252,12 +2419,40 @@
     addRecent(icao);
     if (S.chartsIcao === icao && S.charts) { renderPanel(); ensureAptWx(icao); return; }
     S.chartsIcao = icao;
-    S.charts = null;
+    S.charts = S.chartsCache[icao] || chartListCacheGet(icao);
+    if (S.charts) S.chartsCache[icao] = S.charts;
     renderPanel();
     ensureAptWx(icao);
-    api("/api/charts?icao=" + encodeURIComponent(icao))
-      .then((r) => { if (S.chartsIcao !== icao) return; S.charts = r.charts || []; S.geo[icao] = r.geo || {}; renderPanel(); })
-      .catch((e) => { if (S.chartsIcao !== icao) return; S.charts = []; toast(e.message, "err"); renderPanel(); });
+    api("/api/charts?icao=" + encodeURIComponent(icao), { cache: "default" })
+      .then((r) => {
+        const cs = r.charts || [];
+        chartListCacheSet(icao, cs);
+        if (r.geo) S.geo[icao] = r.geo;
+        if (S.chartsIcao !== icao) { if (CV.icao === icao) renderChartBar(); return; }
+        S.charts = cs;
+        renderPanel();
+        if (CV.icao === icao) renderChartBar();
+      })
+      .catch((e) => {
+        if (S.chartsIcao !== icao) return;
+        if (S.charts && S.charts.length) return; /* c'è la copia locale: va bene lo stesso */
+        S.charts = [];
+        toast(e.message, "err");
+        renderPanel();
+      });
+  }
+
+  /* Elenco chart tenuto anche nel browser: riaprire un aeroporto è immediato. */
+  function chartListCacheGet(icao) {
+    try {
+      const o = JSON.parse(localStorage.getItem("jv_charts_" + icao) || "null");
+      if (o && Array.isArray(o.charts) && Date.now() - (o.at || 0) < 7 * 864e5) return o.charts;
+    } catch (e) {}
+    return null;
+  }
+  function chartListCacheSet(icao, charts) {
+    S.chartsCache[icao] = charts || [];
+    try { localStorage.setItem("jv_charts_" + icao, JSON.stringify({ at: Date.now(), charts: charts || [] })); } catch (e) {}
   }
 
   function addRecent(icao) {
@@ -2320,7 +2515,7 @@
     const lon = met && isFinite(met.lon) ? met.lon : S.apt[icao] && S.apt[icao].lon;
     if (isFinite(lat) && isFinite(lon)) {
       try {
-        const r = await api("/api/runways?lat=" + Number(lat).toFixed(3) + "&lon=" + Number(lon).toFixed(3) + "&r=6000&icao=" + encodeURIComponent(icao));
+        const r = await api("/api/runways?lat=" + Number(lat).toFixed(3) + "&lon=" + Number(lon).toFixed(3) + "&r=6000&icao=" + encodeURIComponent(icao), { cache: "default" });
         if (r && r.ends && r.ends.length) {
           const refs = [];
           r.ends.forEach((e) => { const rf = rwyDesignator(e.ref); if (rf && refs.indexOf(rf) < 0) refs.push(rf); });
@@ -2362,6 +2557,68 @@
     if (!text) { n.classList.add("hidden"); n.textContent = ""; return; }
     n.textContent = text;
     n.classList.remove("hidden");
+  }
+  function cvLoad(on, text) {
+    const el = cvEl("cv-load");
+    if (!el) return;
+    el.classList.toggle("hidden", !on);
+    if (text) { const t = cvEl("cv-load-t"); if (t) t.textContent = text; }
+  }
+
+  /* PDF delle chart in Cache Storage: la seconda apertura è istantanea e le
+     chart vicine si scaricano in anticipo. */
+  const CHART_CACHE = "jv-chart-pdf-v1";
+  const chartAbsUrl = (fileId) => new URL(apiUrl("/api/chart?pdf=1&file=" + encodeURIComponent(fileId)), location.href).href;
+  async function chartCacheGet(fileId) {
+    try {
+      if (!window.caches) return null;
+      const c = await caches.open(CHART_CACHE);
+      const hit = await c.match(chartAbsUrl(fileId));
+      return hit ? await hit.arrayBuffer() : null;
+    } catch (e) { return null; }
+  }
+  async function chartCachePut(fileId, buf) {
+    try {
+      if (!window.caches) return;
+      const c = await caches.open(CHART_CACHE);
+      const keys = await c.keys();
+      if (keys.length > 70) { try { await c.delete(keys[0]); } catch (e) {} }
+      await c.put(chartAbsUrl(fileId), new Response(buf, { headers: { "content-type": "application/pdf" } }));
+    } catch (e) {}
+  }
+  function prefetchChart(fileId) {
+    if (!fileId || !window.caches) return;
+    if (navigator.connection && navigator.connection.saveData) return;
+    if (S.barWait["pf:" + fileId]) return;
+    S.barWait["pf:" + fileId] = true;
+    (async () => {
+      try {
+        const hit = await chartCacheGet(fileId);
+        if (hit) return;
+        const res = await fetch(chartAbsUrl(fileId));
+        if (!res.ok) return;
+        const buf = await res.arrayBuffer();
+        await chartCachePut(fileId, buf);
+      } catch (e) {
+      } finally {
+        setTimeout(() => { delete S.barWait["pf:" + fileId]; }, 60000);
+      }
+    })();
+  }
+  function prefetchAround(fileId, icao) {
+    try {
+      const list = chartBarList();
+      let idx = -1;
+      for (let i = 0; i < list.length; i++) if (list[i].c.fileId === fileId) { idx = i; break; }
+      if (idx >= 0) {
+        [idx + 1, idx + 2, idx - 1].forEach((k) => { if (list[k] && list[k].c.fileId !== CV.fileId) prefetchChart(list[k].c.fileId); });
+      }
+      const cur = S.chartsCache[icao];
+      if (cur) {
+        const apt = cur.find((c) => chartGroup(c) === "Aeroporto" && c.fileId !== CV.fileId && c.fileId !== fileId);
+        if (apt) prefetchChart(apt.fileId);
+      }
+    } catch (e) {}
   }
   function cvPlaneSvg() {
     return '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M32 3c2.2 0 3.6 2.6 3.9 6.6l1.2 13.2 21.6 12.6c1.6.9 2.3 2.2 2.3 3.7v3.4L37 37.6l.9 14.7 7.6 5.4c.9.7 1.4 1.5 1.4 2.6v2.2L32 60.1 17.1 62.5v-2.2c0-1.1.5-1.9 1.4-2.6l7.6-5.4.9-14.7L4 42.5v-3.4c0-1.5.7-2.8 2.3-3.7l21.6-12.6 1.2-13.2C29.4 5.6 29.8 3 32 3z" fill="#ff2fd6" stroke="#ffffff" stroke-width="3.4" stroke-linejoin="round"/></svg>';
@@ -2410,22 +2667,38 @@
     clearTimeout(CV.raf);
     CV.raf = setTimeout(() => { cvRender(); }, 160);
   }
-  async function cvRender() {
+  async function cvRender(qForce) {
     if (!CV.page) return;
+    if (CV.rendering) { CV.renderAgain = true; CV.renderAgainQ = qForce; return; }
     const canvas = cvEl("cv-canvas");
     if (!canvas) return;
-    CV.dpr = Math.min(2, window.devicePixelRatio || 1);
-    const q = Math.min(3.2, Math.max(1.3, CV.dpr * Math.max(1, CV.zoom) * 1.15));
-    const w = Math.round(CV.W * q), h = Math.round(CV.H * q);
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    const vp = CV.page.getViewport({ scale: q });
-    const ctx = canvas.getContext("2d");
-    ctx.save();
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, w, h);
-    try { await CV.page.render({ canvasContext: ctx, viewport: vp }).promise; } catch (e) {}
-    ctx.restore();
-    cvApply();
+    const page = CV.page, my = CV.token;
+    CV.rendering = true;
+    try {
+      CV.dpr = Math.min(2, window.devicePixelRatio || 1);
+      let q = qForce || Math.min(3.2, Math.max(1.3, CV.dpr * Math.max(1, CV.zoom) * 1.15));
+      /* non oltre ~9 milioni di pixel: sul telefono resta veloce */
+      if (CV.W * q * CV.H * q > 9e6) q = Math.sqrt(9e6 / (CV.W * CV.H));
+      const w = Math.max(8, Math.round(CV.W * q)), h = Math.max(8, Math.round(CV.H * q));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      const vp = page.getViewport({ scale: q });
+      const ctx = canvas.getContext("2d");
+      ctx.save();
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, w, h);
+      try { await page.render({ canvasContext: ctx, viewport: vp }).promise; } catch (e) {}
+      ctx.restore();
+      if (my === CV.token) cvApply();
+    } finally {
+      CV.rendering = false;
+      if (CV.renderAgain) {
+        const qq = CV.renderAgainQ || 0;
+        CV.renderAgain = false;
+        CV.renderAgainQ = 0;
+        clearTimeout(CV.raf);
+        CV.raf = setTimeout(() => { cvRender(qq || 0); }, 60);
+      }
+    }
   }
   /* freccia dell'aereo + traccia, in coordinate della cartina. */
   function cvPlacePlane() {
@@ -2496,7 +2769,7 @@
     let g = S.geo[icao];
     if (!g) {
       try {
-        const r = await api("/api/chartgeo?icao=" + encodeURIComponent(icao));
+        const r = await api("/api/chartgeo?icao=" + encodeURIComponent(icao), { cache: "default" });
         g = r.geo || {};
         S.geo[icao] = g;
       } catch (e) { g = {}; }
@@ -2514,6 +2787,109 @@
       cvPlacePlane();
     }
   }
+  /* ------------------- barra chart in basso (Navigraph) ------------------ */
+  const CHART_GROUP_COLORS = {
+    "Aeroporto": "#3d8bfd", "SID / Partenze": "#db2aa3", "STAR / Arrivi": "#27c17d",
+    "Avvicinamenti": "#ef8532", "Taxi": "#8b5cf6", "Generale": "#3d8bfd", "Altro": "#93a5be",
+  };
+  const BAR_ORDER = ["Aeroporto", "SID / Partenze", "STAR / Arrivi", "Avvicinamenti", "Taxi", "Generale", "Altro"];
+  function chartIdxKey(c) {
+    const m = String((c && c.index) || "").match(/^(\d+)\D*(\d+)?/);
+    return m ? { a: Number(m[1]), b: Number(m[2] || 0) } : { a: 999, b: 0 };
+  }
+  function sortBarCharts(list) {
+    return (list || []).slice().sort((x, y) => {
+      const gx = BAR_ORDER.indexOf(chartGroup(x)), gy = BAR_ORDER.indexOf(chartGroup(y));
+      if (gx !== gy) return (gx < 0 ? 99 : gx) - (gy < 0 ? 99 : gy);
+      const ix = chartIdxKey(x), iy = chartIdxKey(y);
+      if (ix.a !== iy.a) return ix.a - iy.a;
+      if (ix.b !== iy.b) return ix.b - iy.b;
+      return String(x.index || "").localeCompare(String(y.index || ""));
+    });
+  }
+  /* Aeroporti mostrati nella barra: partenza e arrivo del volo, poi la chart aperta. */
+  function chartBarIcaos() {
+    const out = [];
+    const add = (x) => {
+      x = String(x || "").toUpperCase().trim();
+      if (/^[A-Z0-9]{3,5}$/.test(x) && out.indexOf(x) < 0) out.push(x);
+    };
+    const p = S.plan || {}, f = S.live.flight || {};
+    add(p.origin); add(p.dest); add(f.dep); add(f.arr); add(CV.icao);
+    return out;
+  }
+  function barChartsFor(icao) {
+    if (S.chartsCache[icao]) return S.chartsCache[icao];
+    if (S.chartsIcao === icao && S.charts) return S.charts;
+    const loc = chartListCacheGet(icao);
+    if (loc) { S.chartsCache[icao] = loc; return loc; }
+    if (!S.barWait[icao]) {
+      S.barWait[icao] = true;
+      api("/api/charts?icao=" + encodeURIComponent(icao), { cache: "default" })
+        .then((r) => {
+          S.barWait[icao] = false;
+          if (r.geo) S.geo[icao] = r.geo;
+          chartListCacheSet(icao, r.charts || []);
+          renderChartBar();
+        })
+        .catch(() => {
+          S.barWait[icao] = false;
+          S.chartsCache[icao] = S.chartsCache[icao] || [];
+          renderChartBar();
+        });
+    }
+    return null;
+  }
+  function chartBarList() {
+    const out = [];
+    chartBarIcaos().forEach((ic) => {
+      const cs = barChartsFor(ic);
+      if (!cs) return;
+      sortBarCharts(cs).forEach((c) => { if (c && c.fileId) out.push({ icao: ic, c: c }); });
+    });
+    return out;
+  }
+  function renderChartBar() {
+    const bar = cvEl("vw-bar"), sc = cvEl("vw-bar-scroll"), v = cvEl("viewer");
+    if (!bar || !sc || !v || v.classList.contains("hidden")) return;
+    let h = "";
+    chartBarIcaos().forEach((ic) => {
+      h += '<span class="vb-grp">' + esc(ic) + "</span>";
+      const cs = barChartsFor(ic);
+      if (!cs) { h += '<span class="vb-wait">Carico…</span>'; return; }
+      if (!cs.length) { h += '<span class="vb-wait">Nessuna chart</span>'; return; }
+      sortBarCharts(cs).forEach((c) => {
+        const on = c.fileId === CV.fileId;
+        const grp = chartGroup(c);
+        const title = String(c.proc || "Chart");
+        const label = (ic + " " + (c.index || "") + " " + title).replace(/\s+/g, " ").trim();
+        h += '<button class="vb-chip' + (on ? " on" : "") + '" style="--g:' + (CHART_GROUP_COLORS[grp] || "#3d8bfd") + '"' +
+          ' data-vb-file="' + esc(c.fileId) + '" data-vb-icao="' + esc(ic) + '" data-vb-label="' + esc(label) + '" title="' + esc(label) + '">' +
+          '<span class="vb-t">' + (c.index ? '<b class="vb-idx">' + esc(c.index) + "</b> " : "") + esc(title) + '</span>' +
+          '<span class="vb-ic">' + ICON_LAYERS + "</span></button>";
+      });
+    });
+    sc.innerHTML = h;
+    const on = sc.querySelector(".vb-chip.on");
+    if (on && CV.barActive !== CV.fileId) CV.barActive = CV.fileId;
+    if (on && CV.barScrollFor !== CV.fileId) {
+      CV.barScrollFor = CV.fileId;
+      sc.scrollLeft = Math.max(0, on.offsetLeft - sc.clientWidth / 2 + on.offsetWidth / 2);
+    }
+  }
+  function toggleChartBar() {
+    const bar = cvEl("vw-bar");
+    if (!bar) return;
+    const fold = !bar.classList.contains("fold");
+    bar.classList.toggle("fold", fold);
+    try { localStorage.setItem("jv_bar_fold", fold ? "1" : "0"); } catch (e) {}
+    const sc = cvEl("vw-bar-scroll");
+    if (sc) sc.classList.toggle("hidden", fold);
+    const btn = cvEl("vw-bar-fold");
+    if (btn) btn.title = fold ? "Mostra la barra chart" : "Nascondi la barra chart";
+    setTimeout(() => { if (CV.page && !(cvEl("viewer") || {}).classList.contains("hidden")) cvFit(); }, 60);
+  }
+
   async function openChart(fileId, label, icao) {
     const v = cvEl("viewer");
     if (!v) return;
@@ -2526,8 +2902,9 @@
     document.body.classList.add("viewing");
     if (window.innerWidth <= 900) { S.panelHidden = true; const ap = $("#app"); if (ap) ap.classList.add("no-panel"); }
     CV.meta = null;
-    if (S.charts && S.chartsIcao === CV.icao) {
-      const c = S.charts.find((x) => x.fileId === fileId);
+    const list = (S.charts && S.chartsIcao === CV.icao) ? S.charts : (S.chartsCache[CV.icao] || chartListCacheGet(CV.icao));
+    if (list) {
+      const c = list.find((x) => x.fileId === fileId);
       if (c) CV.meta = { fileId: fileId, label: CV.label, icao: CV.icao, index: c.index || "", proc: c.proc || "", group: chartGroup(c) };
     }
     updateViewerPin();
@@ -2538,6 +2915,7 @@
     const open = cvEl("viewer-open");
     if (open) open.href = url;
     v.classList.remove("hidden");
+    renderChartBar();
     cvFlag("", "");
     cvNote("");
     const plane = cvEl("cv-plane");
@@ -2548,22 +2926,38 @@
     if (canvas) { canvas.width = 8; canvas.height = 8; }
     if (!window.pdfjsLib) { cvNote("Lettore PDF non caricato: ricarica la pagina"); return; }
     window.pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
-    cvNote("Carico la cartina…");
+    CV.rendering = false; CV.renderAgain = false;
+    cvLoad(true, "Carico la cartina…");
     try {
-      const pdf = await window.pdfjsLib.getDocument({ url, isEvalSupported: false }).promise;
+      let buf = await chartCacheGet(fileId);
+      if (my !== CV.token) return;
+      if (!buf) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error("Errore " + res.status);
+        buf = await res.arrayBuffer();
+        chartCachePut(fileId, buf);
+        if (my !== CV.token) return;
+      }
+      const pdf = await window.pdfjsLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise;
       if (my !== CV.token) { try { pdf.destroy(); } catch (e) {} return; }
       CV.pdf = pdf;
       CV.page = await pdf.getPage(1);
+      if (my !== CV.token) return;
       const vp = CV.page.getViewport({ scale: 1 });
       CV.W = vp.width; CV.H = vp.height;
       cvLayoutBase();
-      await cvRender();
-      if (my !== CV.token) return;
       cvFit();
+      /* prima passata veloce, poi alta qualità: la chart compare subito */
+      await cvRender(1.1);
+      if (my !== CV.token) return;
+      cvLoad(false);
       cvNote("");
+      cvRender();
       await cvLoadGeo(CV.icao);
+      prefetchAround(fileId, CV.icao);
     } catch (e) {
       if (my !== CV.token) return;
+      cvLoad(false);
       cvNote("Non riesco a caricare la cartina: " + ((e && e.message) || e));
     }
   }
@@ -2573,6 +2967,9 @@
     v.classList.add("hidden");
     document.body.classList.remove("viewing");
     CV.token++;
+    CV.barActive = "";
+    CV.barScrollFor = "";
+    cvLoad(false);
     try { if (CV.pdf) CV.pdf.destroy(); } catch (e) {}
     CV.pdf = null; CV.page = null; CV.geo = null;
     const track = cvEl("cv-track");
@@ -2584,6 +2981,18 @@
     const wrap = cvEl("cv-wrap");
     if (!wrap || wrap.dataset.cvInit) return;
     wrap.dataset.cvInit = "1";
+    try {
+      if (localStorage.getItem("jv_bar_fold") === "1") {
+        const bar = cvEl("vw-bar");
+        if (bar) bar.classList.add("fold");
+        const sc = cvEl("vw-bar-scroll");
+        if (sc) sc.classList.add("hidden");
+      }
+    } catch (e) {}
+    const bsc = cvEl("vw-bar-scroll");
+    if (bsc) bsc.addEventListener("wheel", (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { bsc.scrollLeft += e.deltaY; e.preventDefault(); }
+    }, { passive: false });
     wrap.addEventListener("wheel", (e) => {
       if (cvEl("viewer").classList.contains("hidden")) return;
       e.preventDefault();
@@ -3896,6 +4305,9 @@
     const pick = (sel) => e.target.closest(sel);
 
     if (pick("[data-panel-hide]")) { S.panelHidden = true; renderPanel(); return; }
+    const vb = pick("[data-vb-file]");
+    if (vb) { openChart(vb.dataset.vbFile, vb.dataset.vbLabel, vb.dataset.vbIcao); return; }
+    if (pick("#vw-bar-fold") || pick("#vw-bar-toggle")) { toggleChartBar(); return; }
     const unp = pick("[data-unpin]");
     if (unp) { togglePin({ fileId: unp.dataset.unpin }); return; }
     const pnc = pick("[data-pin-chart]");
@@ -4204,6 +4616,7 @@
     pollLive();
     restoreLayers();
     initChartViewer();
+    setTimeout(refreshOmtTiles, 1200);
     /* deep-link alla chart con l'aereo sopra (usato anche dall'app Android) */
     if (qs0.get("chart")) {
       openChart(qs0.get("chart"), qs0.get("label") || "Chart", qs0.get("icao") || "");
