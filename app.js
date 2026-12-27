@@ -979,6 +979,7 @@
     const src = S.map && S.map.getSource(source);
     if (!src) return;
     const feats = [];
+    if (!S.show[source]) { src.setData({ type: "FeatureCollection", features: [] }); return; }
     for (const p of list || []) {
       if (!isFinite(p.lat) || !isFinite(p.lon)) continue;
       feats.push({
@@ -2325,6 +2326,8 @@
       drawPlan();
       setAirportMarks(S.live.flight);
       fitPlan();
+      S.fitted = true;
+      pollLive();
       toast("Piano " + r.plan.origin + " → " + r.plan.dest + " caricato", "ok");
     } catch (e) {
       toast(e.message, "err");
@@ -2354,6 +2357,7 @@
       drawPlan();
       setAirportMarks(S.live.flight);
       renderPanel();
+      pollLive();
       if (!silent) toast("Piano aggiornato: " + r.plan.origin + " → " + r.plan.dest, "ok");
     } catch (e) {
       if (!silent) toast(e.message, "err");
@@ -2744,8 +2748,13 @@
     plane.style.width = size + "px";
     plane.style.height = size + "px";
     plane.style.transform = "translate(-50%,-50%) rotate(" + hdg + "deg)";
-    cvFlag("aereo sulla cartina", "ok");
-    cvNote("");
+    if (CV.geo.approx) {
+      cvFlag("posizione approssimata", "warn");
+      cvNote("Aereo mostrato in modo approssimato: questa cartina non ha riferimenti geografici precisi");
+    } else {
+      cvFlag("aereo sulla cartina", "ok");
+      cvNote("");
+    }
   }
   function cvCenterOnPlane() {
     if (!CV.geo) { toast("Questa cartina non è georeferenziata", "err"); return; }
@@ -2763,6 +2772,62 @@
     const btn = cvEl("cv-center");
     if (btn) btn.classList.add("on");
   }
+  async function cvAirportPoint(icao) {
+    const a = S.apt[icao];
+    if (a && isFinite(a.lat) && isFinite(a.lon) && (a.lat || a.lon)) return { lat: Number(a.lat), lon: Number(a.lon) };
+    const wx = S.wx[icao] && S.wx[icao].met;
+    if (wx && isFinite(wx.lat) && isFinite(wx.lon)) {
+      S.apt[icao] = { id: icao, lat: Number(wx.lat), lon: Number(wx.lon), name: wx.name || "" };
+      return { lat: Number(wx.lat), lon: Number(wx.lon) };
+    }
+    try {
+      const r = await api("/api/metar?ids=" + encodeURIComponent(icao));
+      const d = (r.data || []).find((x) => String(x.icaoId || "").toUpperCase() === icao) || (r.data || [])[0];
+      if (d && isFinite(d.lat) && isFinite(d.lon)) {
+        S.apt[icao] = { id: icao, lat: Number(d.lat), lon: Number(d.lon), name: d.name || "" };
+        return { lat: Number(d.lat), lon: Number(d.lon) };
+      }
+    } catch (e) {}
+    try {
+      const r = await api("/api/airports?q=" + encodeURIComponent(icao));
+      const d = (r.results || []).find((x) => String(x.icao || "").toUpperCase() === icao);
+      if (d && isFinite(d.lat) && isFinite(d.lon)) {
+        S.apt[icao] = { id: icao, lat: Number(d.lat), lon: Number(d.lon), name: d.name || "" };
+        return { lat: Number(d.lat), lon: Number(d.lon) };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  /* Cartina senza riferimenti geografici precisi (charts-geo mancante):
+     si costruisce una georeferenziazione approssimata sull'aeroporto, così
+     l'aereo compare comunque. Le pagine dell'aeroporto usano i bordi della
+     cartina 10-9 se disponibili; le procedure coprono circa 26 NM. */
+  async function cvFallbackGeo(icao) {
+    const pt = await cvAirportPoint(icao);
+    if (!pt) return null;
+    const list = S.chartsCache[icao] || (S.chartsIcao === icao ? S.charts : null) || [];
+    const g = S.geo[icao] || {};
+    const cur = list.find((c) => c.fileId === CV.fileId);
+    const grp = cur ? chartGroup(cur) : "";
+    if (grp === "Aeroporto" || grp === "Taxi" || grp === "Generale") {
+      for (const c of list) {
+        const ref = g[c.fileId];
+        if (!ref) continue;
+        const rg = chartGroup(c);
+        if (rg === "Aeroporto" || rg === "Taxi" || rg === "Generale")
+          return { lon0: ref.lon0, lon1: ref.lon1, lat0: ref.lat0, lat1: ref.lat1, w: ref.w, h: ref.h, approx: 1 };
+      }
+    }
+    const halfNm = 26;
+    const cos = Math.max(0.1, Math.cos((pt.lat * Math.PI) / 180));
+    const lonHalf = halfNm / (60 * cos);
+    const pageW = 2 * halfNm;
+    const pageH = pageW * (((CV.H || 1) / (CV.W || 1)) || 1.3);
+    const latHalf = pageH / 120;
+    return { lon0: pt.lon - lonHalf, lon1: pt.lon + lonHalf, lat0: pt.lat + latHalf, lat1: pt.lat - latHalf, w: CV.W, h: CV.H, approx: 1 };
+  }
+
   async function cvLoadGeo(icao) {
     CV.geo = null;
     if (!icao) return;
@@ -2777,11 +2842,15 @@
     if (CV.icao !== icao) return;
     CV.geo = g[CV.fileId] || null;
     if (!CV.geo) {
+      CV.geo = await cvFallbackGeo(icao);
+      if (CV.icao !== icao) return;
+    }
+    if (!CV.geo) {
       cvPlacePlane();
       cvNote("Cartina non georeferenziata: l'aereo non si può mettere sopra");
       cvFlag("non georeferenziata", "warn");
     } else if (!S.live.positions || !S.live.positions.length) {
-      cvNote("Nessun volo in diretta: la freccia compare appena il tracker manda la posizione");
+      cvNote(CV.geo.approx ? "Posizione approssimata: cartina senza riferimenti geografici precisi" : "Nessun volo in diretta: la freccia compare appena il tracker manda la posizione");
       cvFlag("in attesa del volo", "");
     } else {
       cvPlacePlane();
