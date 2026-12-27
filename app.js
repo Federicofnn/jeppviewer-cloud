@@ -3866,6 +3866,10 @@
     return (
       '<div class="card dl-card"><div class="card-h"><h3>Download</h3><div class="sp"></div>' +
       '<span class="pill live">ultima versione</span></div>' +
+      '<div class="dl-row"><span class="dl-ico">💻</span><div class="dl-txt"><b>JeppViewer per PC</b>' +
+      '<span id="dl-pc-meta">' + esc(dlMeta(d.pc, "Windows 10/11 · 64 bit")) + "</span>" +
+      '<span class="dl-hint">Programma per Windows: mappa, chart e piano in una finestra, si aggiorna da solo.</span></div>' +
+      '<a class="btn primary dl-btn" id="dl-pc-a" href="' + esc(apiUrl("/api/download/pc")) + '" download>Scarica</a></div>' +
       '<div class="dl-row"><span class="dl-ico">🖥</span><div class="dl-txt"><b>Tracker PC</b>' +
       '<span id="dl-trk-meta">' + esc(dlMeta(d.tracker, "Windows · MSFS 2020/2024")) + "</span>" +
       '<span class="dl-hint">Collega il simulatore: posizione, piano SimBrief e logbook.</span></div>' +
@@ -3883,16 +3887,17 @@
     if (!S.downloads) {
       try {
         const r = await api("/api/download/info");
-        S.downloads = { app: r.app || {}, tracker: r.tracker || {} };
+        S.downloads = { pc: r.pc || {}, app: r.app || {}, tracker: r.tracker || {} };
       } catch (e) {
-        S.downloads = { app: {}, tracker: {} };
+        S.downloads = { pc: {}, app: {}, tracker: {} };
       }
     }
     if (S.tab !== "setup") return;
     const d = S.downloads || {};
-    const am = $("#dl-app-meta"), tm = $("#dl-trk-meta");
+    const am = $("#dl-app-meta"), tm = $("#dl-trk-meta"), pm = $("#dl-pc-meta");
     if (am) am.textContent = dlMeta(d.app, "APK · Android 7+");
     if (tm) tm.textContent = dlMeta(d.tracker, "Windows · MSFS 2020/2024");
+    if (pm) pm.textContent = dlMeta(d.pc, "Windows 10/11 · 64 bit");
   }
 
   function tabSetup() {
