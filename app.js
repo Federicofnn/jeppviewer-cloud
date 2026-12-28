@@ -89,6 +89,7 @@
     user: null, settings: {}, stats: {},
     tab: "volo", voloTab: "generale", panelHidden: false,
     plan: JSON.parse(localStorage.getItem("jv_plan") || "null"),
+    planStar: localStorage.getItem("jv_plan_star") === "1", altAdd: false,
     live: { flight: null, positions: [] },
     apt: {},            // icao -> {id,lat,lon,name}
     aptKey: "", aptMarks: [],
@@ -117,13 +118,30 @@
   /* ---------------------------- basemaps ------------------------------- */
   const GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
   const BASES = {
-    vfr:    { label: "VFR",       local: "positron", style: "https://tiles.openfreemap.org/styles/positron", light: true },
-    ifr:    { label: "LOW<br>IFR", local: "positron", style: "https://tiles.openfreemap.org/styles/positron", light: true },
-    dark:   { label: "SCURO",     local: "dark",     style: "https://tiles.openfreemap.org/styles/dark" },
-    street: { label: "STRADE",    local: "liberty",  style: "https://tiles.openfreemap.org/styles/liberty" },
-    sat:    { label: "SAT",       raster: { tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], maxzoom: 14 } },
-    topo:   { label: "TERRENO",   raster: { tiles: ["https://a.tile.opentopomap.org/{z}/{x}/{y}.png"], maxzoom: 13 } },
+    vfr:    { label: "HIGH<br>IFR", local: "positron", style: "https://tiles.openfreemap.org/styles/positron", light: true },
+    ifr:    { label: "LOW<br>IFR",  local: "positron", style: "https://tiles.openfreemap.org/styles/positron", light: true },
+    dark:   { label: "NOTTE",       local: "dark",     style: "https://tiles.openfreemap.org/styles/dark" },
+    street: { label: "STRADE",      local: "liberty",  style: "https://tiles.openfreemap.org/styles/liberty" },
+    sat:    { label: "SAT",         raster: { tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], maxzoom: 14 } },
+    topo:   { label: "TERRENO",     raster: { tiles: ["https://a.tile.opentopomap.org/{z}/{x}/{y}.png"], maxzoom: 13 } },
   };
+  /* Layer OSM che sporcano la mappa: nella vista chart si spengono e resta
+     solo il disegno pulito (terra, acqua, fiumi, ghiacciai) come su Navigraph. */
+  const LIGHT_HIDE = [
+    "park", "landcover_wood", "landcover_ice_shelf", "landuse_residential", "building",
+    "tunnel_motorway_casing", "tunnel_motorway_inner", "highway_path", "highway_minor",
+    "highway_major_casing", "highway_major_inner", "highway_major_subtle",
+    "highway_motorway_casing", "highway_motorway_inner", "highway_motorway_subtle",
+    "highway_motorway_bridge_casing", "highway_motorway_bridge_inner",
+    "railway_transit", "railway_transit_dashline", "railway_service", "railway_service_dashline",
+    "railway", "railway_dashline", "road_area_pier", "road_pier",
+    "boundary_2", "boundary_3", "boundary_disputed",
+    "waterway_line_label", "water_name_point_label", "water_name_line_label",
+    "highway-name-path", "highway-name-minor", "highway-name-major",
+    "highway-shield-non-us", "highway-shield-us-interstate", "road_shield_us",
+    "airport", "label_other", "label_village", "label_town", "label_state",
+    "label_city", "label_city_capital", "label_country_1", "label_country_2", "label_country_3",
+  ];
   const isLightBase = () => !!(BASES[S.base] && BASES[S.base].light);
   const OVERLAYS = [
     { id: "vatsim", label: "Traffico VATSIM", icon: "✈" },
@@ -249,9 +267,10 @@
   }
 
   function addPlaneImages(done) {
+    /* Palette aerei morbida in stile Navigraph (grigio, azzurro, verde, giallo, rosa). */
     const defs = [
-      ["pl-gnd", "#94a3b8"], ["pl-low", "#38bdf8"], ["pl-mid", "#34d399"],
-      ["pl-high", "#fbbf24"], ["pl-vhigh", "#f472b6"],
+      ["pl-gnd", "#a7b5c8"], ["pl-low", "#56b7d4"], ["pl-mid", "#57bfa0"],
+      ["pl-high", "#e9bd56"], ["pl-vhigh", "#d98bb7"],
     ];
     let n = 0;
     const tick = () => { if (++n === defs.length) done(); };
@@ -328,13 +347,13 @@
     if (!has("atc-cov-fill"))
       m.addLayer({
         id: "atc-cov-fill", type: "fill", source: "atc-cov",
-        paint: { "fill-color": ["get", "color"], "fill-opacity": 0.08 },
+        paint: { "fill-color": ["get", "color"], "fill-opacity": 0.025 },
       });
     if (!has("atc-cov-line"))
       m.addLayer({
         id: "atc-cov-line", type: "line", source: "atc-cov",
         layout: { "line-join": "round" },
-        paint: { "line-color": ["get", "color"], "line-width": 1.1, "line-opacity": 0.6 },
+        paint: { "line-color": ["get", "color"], "line-width": 0.9, "line-opacity": 0.22 },
       });
     if (!m.getSource("atc-sel")) m.addSource("atc-sel", { type: "geojson", data: empty });
     if (!has("atc-sel-fill"))
@@ -379,11 +398,11 @@
       });
     if (!has("vatc-labels"))
       m.addLayer({
-        id: "vatc-labels", type: "symbol", source: "vatc", minzoom: 4.2,
+        id: "vatc-labels", type: "symbol", source: "vatc", minzoom: 6,
         layout: {
           "text-field": ["get", "txt"],
           "text-font": ["Noto Sans Regular"],
-          "text-size": 10,
+          "text-size": 9.5,
           "text-offset": ["get", "off"],
           "text-anchor": "top",
           "text-allow-overlap": true,
@@ -575,16 +594,17 @@
       });
     if (!has("apt-name"))
       m.addLayer({
-        id: "apt-name", type: "symbol", source: omt, "source-layer": "aerodrome_label", minzoom: 8.6,
+        id: "apt-name", type: "symbol", source: omt, "source-layer": "aerodrome_label", minzoom: 5.2,
         layout: {
-          "text-field": ["coalesce", ["get", "icao"], ["get", "name"]],
-          "text-font": ["Noto Sans Regular"],
-          "text-size": ["interpolate", ["linear"], ["zoom"], 9, 10, 14, 13],
-          "text-offset": [0, 1.2],
+          "text-field": ["case", ["has", "icao"], ["concat", ["get", "icao"], "\n", ["get", "name"]], ["get", "name"]],
+          "text-font": ["Noto Sans Bold"],
+          "text-size": ["interpolate", ["linear"], ["zoom"], 5.2, 9, 8, 10, 12, 12],
+          "text-line-height": 1.05,
+          "text-offset": [0, 0.35],
           "text-anchor": "top",
           "text-allow-overlap": false,
         },
-        paint: { "text-color": "#ffd27a", "text-halo-color": "#05080f", "text-halo-width": 1.7 },
+        paint: { "text-color": "#0f9d6c", "text-halo-color": "#ffffff", "text-halo-width": 1.9, "text-halo-blur": 0.3 },
       });
   }
 
@@ -595,46 +615,33 @@
     const setP = (id, k, v) => { if (m.getLayer(id)) { try { m.setPaintProperty(id, k, v); } catch (e) {} } };
     const setL = (id, k, v) => { if (m.getLayer(id)) { try { m.setLayoutProperty(id, k, v); } catch (e) {} } };
     const C = light ? {
-      apron: "#e9eef4", twyCase: "#b8c4d3", twy: "#ffffff", rwyCase: "#96a4b6", rwy: "#5d6d82",
-      rwyTxt: "#d92b2b", rwyHalo: "#ffffff", taxiTxt: "#7a5a00", taxiHalo: "#ffffff",
-      aptName: "#1f5fae", aptHalo: "#ffffff", metarTxt: "#2d4a72", metarHalo: "#ffffff",
-      atcHalo: "#ffffff", planTxt: "#1b4fd0", planHalo: "#ffffff", caseCol: "#ffffff",
+      apron: "#eef2f6", twyCase: "#c3cedb", twy: "#ffffff", rwyCase: "#b3c0cf", rwy: "#74869a",
+      rwyTxt: "#c93838", rwyHalo: "#ffffff", taxiTxt: "#8a6a00", taxiHalo: "#ffffff",
+      aptName: "#0f9d6c", aptHalo: "#ffffff", metarTxt: "#526b84", metarHalo: "#ffffff",
+      atcHalo: "#ffffff", planTxt: "#5c7690", planHalo: "#ffffff", caseCol: "#ffffff",
     } : {
       apron: "#26313e", twyCase: "#050a11", twy: "#d3dfee", rwyCase: "#202a37", rwy: "#8d99aa",
       rwyTxt: "#ff3b30", rwyHalo: "#05080f", taxiTxt: "#e6f3d2", taxiHalo: "#05080f",
-      aptName: "#ffd27a", aptHalo: "#05080f", metarTxt: "#b9cbe2", metarHalo: "#05080f",
+      aptName: "#55d6a2", aptHalo: "#05080f", metarTxt: "#b9cbe2", metarHalo: "#05080f",
       atcHalo: "#05080f", planTxt: "#9fbcff", planHalo: "#0b1220", caseCol: "#0b1220",
     };
     setL("airport", "visibility", "none");
     if (light) {
-      setP("background", "background-color", "#f8fbfd");
-      setP("water", "fill-color", "#c6e8f2");
-      setP("waterway", "line-color", "#a2d6e6");
-      setP("park", "fill-color", "#e9f4ec");
-      setP("landcover_wood", "fill-color", "#e4f1e7");
-      setP("landcover_ice_shelf", "fill-color", "#f4fafc");
-      setP("landcover_glacier", "fill-color", "#f4fafc");
-      setP("landuse_residential", "fill-color", "#f1f5f9");
-      setP("building", "fill-color", "#e7edf3");
-      setP("highway_minor", "line-color", "#e1e7ee");
-      setP("highway_path", "line-color", "#edf1f5");
-      setP("highway_major_casing", "line-color", "#cfd9e5");
-      setP("highway_major_inner", "line-color", "#f8fafc");
-      setP("highway_motorway_casing", "line-color", "#c9d4e2");
-      setP("boundary_2", "line-color", "#bccadb");
-      setP("boundary_3", "line-color", "#bccadb");
-      setP("label_city", "text-color", "#23446f"); setP("label_city_capital", "text-color", "#1c3a62");
-      setP("label_town", "text-color", "#2c4f7d"); setP("label_village", "text-color", "#3a5c86");
-      setP("label_other", "text-color", "#486890"); setP("label_state", "text-color", "#3a5c86");
-      setP("label_country_1", "text-color", "#4a6a92"); setP("label_country_2", "text-color", "#4a6a92"); setP("label_country_3", "text-color", "#4a6a92");
-      setP("water_name_point_label", "text-color", "#3a6ea5"); setP("water_name_line_label", "text-color", "#3a6ea5");
-      setP("waterway_line_label", "text-color", "#5b8cb8");
-      setP("highway-name-minor", "text-color", "#7b8ba1"); setP("highway-name-major", "text-color", "#6e7f96");
-      const st = m.getStyle();
-      ((st && st.layers) || []).forEach((l) => {
-        if (l["source-layer"] === "aeroway" && l.type === "fill" && !String(l.id).startsWith("apt-")) setP(l.id, "fill-color", "#e8eef5");
-      });
+      /* Stile chart Jeppesen/Navigraph: fondo quasi bianco, acqua azzurra,
+         nessun rumore OSM (strade, parchi, confini, nomi città). */
+      LIGHT_HIDE.forEach((id) => { if (m.getLayer(id)) { setL(id, "visibility", "none"); } });
+      setP("background", "background-color", "#fcf9f8");
+      setP("water", "fill-color", "#dbf3f5");
+      setP("waterway", "line-color", "#b9e3ec");
+      setP("landcover_glacier", "fill-color", "#eef8fa");
+      setP("landcover_ice_shelf", "fill-color", "#eef8fa");
+      setP("atc-cov-fill", "fill-opacity", 0.025);
+      setP("atc-cov-line", "line-opacity", 0.22);
+    } else {
+      setP("atc-cov-fill", "fill-opacity", 0.05);
+      setP("atc-cov-line", "line-opacity", 0.42);
     }
+    setL("apt-name", "visibility", "visible");
     setP("apt-apron", "fill-color", C.apron);
     setP("apt-taxiway-case", "line-color", C.twyCase);
     setP("apt-taxiway", "line-color", C.twy);
@@ -649,7 +656,7 @@
     setP("vatc-labels", "text-halo-color", C.atcHalo);
     setP("plan-fixes", "text-color", C.planTxt); setP("plan-fixes", "text-halo-color", C.planHalo);
     setP("plan-route-case", "line-color", C.caseCol);
-    setP("own-track-line", "line-color", light ? "#b026e0" : "#e879f9");
+    setP("own-track-line", "line-color", light ? "#d9468f" : "#e879f9");
     document.body.classList.toggle("map-dark", !light && S.base !== "street" && S.base !== "sat" && S.base !== "topo");
   }
 
@@ -711,6 +718,9 @@
       if (k === "pin") on = S.show.pinboard !== false;
       b.classList.toggle("on", !!on);
     });
+    $$(".mt-col .mt-ic").forEach((b) => {
+      b.classList.toggle("on", b.dataset.mt === "layers" && S.mtPop === "layers");
+    });
     renderMapPop();
     renderRoutebar();
     renderPinboard();
@@ -729,10 +739,10 @@
     const ov = (id) => OVERLAYS.find((o) => o.id === id);
     if (S.mtPop === "presets") {
       h += '<div class="pop-h">Stili mappa</div>';
-      h += '<button class="pop-i' + (S.base === "vfr" ? " on" : "") + '" data-base="vfr">VFR<span class="ck"></span></button>';
-      h += '<button class="pop-i' + (S.base === "ifr" ? " on" : "") + '" data-base="ifr">IFR Low<span class="ck"></span></button>';
+      h += '<button class="pop-i' + (S.base === "vfr" ? " on" : "") + '" data-base="vfr">Chart IFR (chiaro)<span class="ck"></span></button>';
+      h += '<button class="pop-i' + (S.base === "ifr" ? " on" : "") + '" data-base="ifr">Low IFR<span class="ck"></span></button>';
       h += '<div class="pop-h">Altro</div>';
-      [["dark", "Scuro (notte)"], ["street", "Strade"], ["topo", "Terreno"], ["sat", "Satellite"]].forEach(([k, lbl]) => {
+      [["dark", "Notte"], ["street", "Strade"], ["topo", "Terreno"], ["sat", "Satellite"]].forEach(([k, lbl]) => {
         h += '<button class="pop-i' + (S.base === k ? " on" : "") + '" data-base="' + k + '">' + lbl + '<span class="ck"></span></button>';
       });
     } else if (S.mtPop === "weather") {
@@ -763,15 +773,20 @@
     if (!S.map) { el.innerHTML = ""; return; }
     const c = S.map.getCenter(), z = S.map.getZoom();
     const mpp = (40075016.686 * Math.cos((c.lat * Math.PI) / 180)) / (512 * Math.pow(2, z));
-    const nmPx = mpp / 1852;
-    const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
-    let best = steps[0];
-    for (const st of steps) { best = st; if (st / nmPx >= 46) break; }
-    let px = Math.round(best / nmPx);
-    if (px > 140) { px = Math.round(px / 2); best = best / 2; }
-    const lbl = best >= 10 ? Math.round(best) + " NM" : String(Math.round(best * 100) / 100) + " NM";
-    const src = S.base === "sat" ? "© Esri" : S.base === "topo" ? "© OpenTopoMap" : "© OpenFreeMap";
-    el.innerHTML = '<span class="sc-bar"><i style="width:' + Math.max(18, px) + 'px"></i><b>' + lbl + '</b></span><span class="sc-attr">' + src + ' · <em>Non per uso reale</em></span>';
+    const kmPerPx = mpp / 1000;
+    const kmSteps = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
+    let km = kmSteps[0];
+    for (const st of kmSteps) { km = st; if (st / kmPerPx >= 50) break; }
+    let px = Math.round(km / kmPerPx);
+    if (px > 130) { px = Math.round(px / 2); km = km / 2; }
+    const kmTxt = km >= 10 ? String(Math.round(km)) : String(Math.round(km * 10) / 10);
+    const nm = km / 1.852;
+    const nmTxt = nm >= 10 ? String(Math.round(nm)) : String(Math.round(nm * 10) / 10);
+    const src = S.base === "sat" ? "© Esri" : S.base === "topo" ? "© OpenTopoMap" : "© OpenStreetMap · © OpenFreeMap";
+    el.innerHTML =
+      '<span class="sc-attr">© Navigraph | © Jeppesen <em>NOT FOR NAVIGATIONAL USE</em></span>' +
+      '<span class="sc-bar"><b>' + kmTxt + ' km / ' + nmTxt + ' nm</b><i style="width:' + Math.max(18, px) + 'px"></i></span>' +
+      '<span class="sc-osm">' + src + "</span>";
   }
 
   function toggleLayer(id) {
@@ -1748,13 +1763,17 @@
     const src = S.map.getSource("metar-pts");
     if (!src) return;
     const feats = [];
-    for (const m of S.metarNear) {
-      if (!isFinite(m.lat) || !isFinite(m.lon)) continue;
-      feats.push({
-        type: "Feature",
-        geometry: { type: "Point", coordinates: [m.lon, m.lat] },
-        properties: { id: m.icaoId, cat: (m.fltCat || "").toUpperCase() },
-      });
+    /* i dati restano caricati per il pannello Meteo, ma sulla mappa
+       compaiono solo se il livello METAR e' acceso. */
+    if (S.show.metar) {
+      for (const m of S.metarNear) {
+        if (!isFinite(m.lat) || !isFinite(m.lon)) continue;
+        feats.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [m.lon, m.lat] },
+          properties: { id: m.icaoId, cat: (m.fltCat || "").toUpperCase() },
+        });
+      }
     }
     src.setData({ type: "FeatureCollection", features: feats });
   }
@@ -2011,7 +2030,7 @@
     if (!S.ownMarker) {
       const el = document.createElement("div");
       el.className = "own-plane";
-      el.innerHTML = planeSvg("#ff2fd6");
+      el.innerHTML = planeSvg("#f2c14e");
       S.ownMarker = new maplibregl.Marker({ element: el, rotation: last.hdg || 0 })
         .setLngLat([last.lon, last.lat])
         .addTo(S.map);
@@ -2153,7 +2172,9 @@
 
   /* -------------------------------- piano ------------------------------ */
   /* ------------------------- rotta: fasi e colori --------------------- */
-  const PHASE_COLOR = { sid: "#ef8532", enr: "#7c5cff", star: "#db2aa3" };
+  /* Tutta la rotta in arancio Navigraph con bordo bianco; le fasi restano
+     distinguibili nella barra rotta e nel pannello. */
+  const PHASE_COLOR = { sid: "#e08a4b", enr: "#e08a4b", star: "#e08a4b" };
   function planPhase(fix, i) {
     if (!fix) return "enr";
     if (fix.sidstar) return fix.stage === "CLB" ? "sid" : "star";
@@ -2219,36 +2240,66 @@
   }
 
   /* --------------------- barra rotta + pinboard ----------------------- */
-  const ICON_WPT = '<svg viewBox="0 0 24 24" class="fill"><path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2L12 2z"/></svg>';
+  const ICON_PLANE = '<svg viewBox="0 0 24 24" class="fill"><path d="M12 2.2c.7 0 1.2.9 1.3 2.4l.4 4.8 7.5 4.4c.5.3.8.7.8 1.2v1.2l-8.2-1.7.3 4.8 2.6 1.8c.3.2.5.5.5.9v.8L12 21.2l-5.2 1.6V22c0-.4.2-.7.5-.9l2.6-1.8.3-4.8-8.2 1.7V15c0-.5.3-.9.8-1.2l7.5-4.4.4-4.8c.1-1.5.6-2.4 1.3-2.4z"/></svg>';
+  const ICON_DIAMOND = '<svg viewBox="0 0 24 24"><path d="M12 2.6c.6 5.5 3.9 8.8 9.4 9.4-5.5.6-8.8 3.9-9.4 9.4-.6-5.5-3.9-8.8-9.4-9.4 5.5-.6 8.8-3.9 9.4-9.4z"/><circle cx="12" cy="12" r="1.2" class="fill"/></svg>';
+  const ICON_AIRWAY = '<svg viewBox="0 0 24 24"><path d="M3 16l5-8 4 6 4-7 5 9"/><circle cx="8" cy="8" r="1.6" class="fill"/><circle cx="16" cy="7" r="1.6" class="fill"/></svg>';
   const ICON_APT = '<svg viewBox="0 0 24 24" class="fill"><path d="M12 3c1 0 1.6 1.1 1.7 2.8l.5 5.5 7.3 4.2v2l-7.5-1.6.3 4.1 2.3 1.6v1.4L12 22l-4.6 1v-1.4l2.3-1.6.3-4.1L2.5 17.5v-2L9.8 11.3l.5-5.5C10.4 4.1 11 3 12 3z"/></svg>';
-  const ICON_RWY = '<svg viewBox="0 0 24 24"><path d="M5 21L9 3M15 21L11 3M12 5v2M12 9v2M12 13v2M12 17v2"/></svg>';
+  const ICON_STAR = '<svg viewBox="0 0 24 24" class="fill"><path d="M12 2.6l2.8 6.1 6.7.8-4.9 4.7 1.3 6.6L12 17.6l-5.9 3.2 1.3-6.6L2.5 9.5l6.7-.8L12 2.6z"/></svg>';
+  const ICON_RING = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.9"/><path d="M12 2.6v3.3M12 18.1v3.3M2.6 12h3.3M18.1 12h3.3M5.4 5.4l2.3 2.3M16.3 16.3l2.3 2.3M18.6 5.4l-2.3 2.3M7.7 16.3l-2.3 2.3"/></svg>';
+  const ICON_RWY = '<svg viewBox="0 0 24 24"><path d="M6.5 4.5v15M12 4.5v15M17.5 4.5v15" stroke-width="2.4"/></svg>';
   const ICON_PROC = '<svg viewBox="0 0 24 24"><path d="M4 18l6-12 5 7 2-3 3 8"/><circle cx="10" cy="6" r="1.6" class="fill"/></svg>';
-  const ICON_LAYERS = '<svg viewBox="0 0 24 24"><path d="M12 3l9 4.6-9 4.6-9-4.6L12 3zm0 9.4l9 4.6-9 4.6-9-4.6 9-4.6z"/></svg>';
+  const ICON_LAYERS = '<svg viewBox="0 0 24 24"><path d="M12 3l9 4.6-9 4.6-9-4.6L12 3zm0 9.4l9 4.6-9 4.6-9-4.6 9-4.6zm0 9.4l9 4.6-9 4.6-9-4.6 9-4.6z"/></svg>';
+  const ICON_SWAP = '<svg viewBox="0 0 24 24"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></svg>';
+  const ICON_CHARTS = '<svg viewBox="0 0 24 24"><path d="M6.5 5v14M12 5v14M17.5 5v14" stroke-width="2.6"/></svg>';
+  const ICON_INFO = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.6M12 7.6v.4"/></svg>';
+  const ICON_TRASH = '<svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M7 7l1 12.5h8L17 7M10.2 10.8v5.4M13.8 10.8v5.4"/></svg>';
+  const ICON_DOTS = '<svg viewBox="0 0 24 24" class="fill"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>';
+  const ICON_AUTOROUTE = '<svg viewBox="0 0 24 24"><path d="M4 17l5-7 4 6 3-5 4 6"/><circle cx="9" cy="10" r="1.6" class="fill"/></svg>';
+  const rwyName = (r) => String(r || "").replace(/^RWY?\s*/i, "").trim().toUpperCase();
+  function flipRwy(r) {
+    const m = /^(\d{1,2})([LRC]?)$/i.exec(rwyName(r));
+    if (!m) return rwyName(r);
+    const n = ((Number(m[1]) + 17) % 36) + 1;
+    const side = { L: "R", R: "L", C: "C" }[(m[2] || "").toUpperCase()] || "";
+    return String(n).padStart(2, "0") + side;
+  }
+  function planApproachText(p) {
+    if (!p) return "";
+    const trans = p.appTrans || p.approachTrans || p.arrTrans || "";
+    let a = p.approach || p.appr || "";
+    if (!a && p.arrRwy) a = "APP RWY " + rwyName(p.arrRwy);
+    if (a && trans && !a.toUpperCase().includes(String(trans).toUpperCase())) a += " (" + trans + ")";
+    return a;
+  }
   function renderRoutebar() {
     const bar = $("#routebar");
+    const mw = $("#mapwrap");
     if (!bar) return;
     const p = S.plan;
-    if (!p || !S.show.route || !p.origin) { bar.innerHTML = ""; bar.classList.add("hidden"); return; }
+    const hasPlan = !!(p && S.show.route && p.origin && p.dest);
+    if (mw) mw.classList.toggle("no-route", !hasPlan);
+    if (!hasPlan) { bar.innerHTML = ""; bar.classList.add("hidden"); return; }
     bar.classList.remove("hidden");
     const chip = (cls, txt, icon) => '<span class="rb ' + cls + '">' + (icon || "") + esc(txt) + "</span>";
     let h = "";
-    h += chip("g", p.origin, ICON_APT);
-    const rwy = (r) => String(r || "").replace(/^RWY?\s*/i, "").toUpperCase();
-    if (p.depRwy) h += chip("b", "RW" + rwy(p.depRwy), ICON_RWY);
-    if (p.sid) h += chip("m", p.sid, ICON_PROC);
+    h += chip("g apt", p.origin, ICON_RING);
+    if (p.depRwy) h += chip("b rwy", "RW" + rwyName(p.depRwy), ICON_RWY);
+    if (p.sid) h += chip("m sid", p.sid, ICON_PROC);
     const fx = (p.fixes || []).filter((f) => f.lat && f.lon);
-    fx.forEach((f, i) => {
-      const prev = fx[i - 1];
+    let prevEnr = null;
+    fx.forEach((f) => {
+      if (f.sidstar) return; /* gia' rappresentati dalle pillole SID/STAR */
       const via = String(f.via || "").toUpperCase();
-      if (prev && via && via !== "DCT" && !f.sidstar && !prev.sidstar && f.dist) {
-        h += chip("d", via + " " + Math.round(f.dist), ICON_WPT);
+      if (prevEnr && via && via !== "DCT" && via !== "DIRECT" && via !== "ALL" && f.dist) {
+        h += '<span class="rb w airway">' + ICON_AIRWAY + esc(via) + ' <span class="rb-n">' + Math.round(f.dist) + "</span></span>";
       }
-      const ph = planPhase(f, i);
-      h += chip(ph === "sid" ? "m" : ph === "star" ? "g" : "w", f.ident, ICON_WPT);
+      h += chip("d fix", f.ident, ICON_DIAMOND);
+      prevEnr = f;
     });
-    if (p.star) h += chip("g", p.star, ICON_PROC);
-    if (p.arrRwy) h += chip("o", "APP RWY " + rwy(p.arrRwy), ICON_PROC);
-    h += chip("g", p.dest, ICON_APT);
+    if (p.star) h += chip("g star", p.star, ICON_PROC);
+    const app = planApproachText(p);
+    if (app) h += chip("o appr", app, ICON_PROC);
+    h += chip("g dest apt", p.dest, ICON_RING);
     bar.innerHTML = h;
   }
 
@@ -2289,11 +2340,6 @@
           const title = ((p.index ? p.index + " " : "") + (p.proc || p.label || "Chart")).trim();
           h += '<button class="pb-chip" data-chart-file="' + esc(p.fileId) + '" data-label="' + esc(p.label) + '" data-icao="' + esc(p.icao) + '"><span class="pb-t"><b>' + esc(title) + '</b><i>' + esc(p.group || "Chart") + '</i></span><span class="pb-ic">' + ICON_LAYERS + "</span></button>";
         });
-      });
-    }
-    if (!h && S.plan && S.plan.origin && S.plan.dest) {
-      [S.plan.origin, S.plan.dest].forEach((icao) => {
-        h += '<span class="pb-grp">' + esc(icao) + '</span><button class="pb-chip" data-charts="' + esc(icao) + '"><span class="pb-t"><b>Chart ' + esc(icao) + '</b><i>Aeroporto</i></span><span class="pb-ic">' + ICON_LAYERS + "</span></button>";
       });
     }
     pb.innerHTML = h;
@@ -2399,6 +2445,37 @@
     }
   }
 
+  function savePlanLocal() {
+    try {
+      if (S.plan) localStorage.setItem("jv_plan", JSON.stringify(S.plan));
+      else localStorage.removeItem("jv_plan");
+    } catch (e) {}
+  }
+  function unloadPlan() {
+    S.plan = null; S.altAdd = false;
+    savePlanLocal();
+    drawPlan(); setAirportMarks(S.live.flight); renderPanel();
+    toast("Piano rimosso dalla mappa");
+  }
+  function swapPlan() {
+    const p = S.plan;
+    if (!p) return;
+    const sw = (a, b) => { const t = p[a]; p[a] = p[b]; p[b] = t; };
+    sw("origin", "dest"); sw("originLat", "destLat"); sw("originLon", "destLon");
+    sw("originIata", "destIata"); sw("originName", "destName");
+    sw("depRwy", "arrRwy"); sw("sid", "star");
+    p.fixes = (p.fixes || []).slice().reverse();
+    [p.origin, p.dest, p.alternate].forEach((ic) => { if (ic) ensureAptWx(ic); });
+    savePlanLocal(); drawPlan(); renderPanel(); fitPlan();
+  }
+  function planAddAltSave() {
+    const v = (($("#alt-icao") || {}).value || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{3,5}$/.test(v)) return toast("ICAO non valido", "err");
+    if (!S.plan) return;
+    S.plan.alternate = v; S.altAdd = false;
+    savePlanLocal(); ensureAptWx(v); renderPanel(); drawPlan();
+  }
+
   /* -------------------------------- chart ------------------------------ */
   function chartGroup(c) {
     const p = ((c.proc || "") + " " + (c.index || "")).toUpperCase();
@@ -2501,6 +2578,7 @@
         ensureAirportInfo(icao, met);
       }
       if (S.tab === "aeroporti" && S.aptSel === icao) renderPanel();
+      if ((S.tab === "volo" || S.tab === "piano") && S.plan && [S.plan.origin, S.plan.dest, S.plan.alternate].indexOf(icao) >= 0) renderPanel();
       renderMapPop();
     }).catch(() => { S.wxBusy[icao] = false; if (S.wx[icao] === null) S.wx[icao] = false; });
   }
@@ -2530,6 +2608,7 @@
     info.loaded = true;
     info.loading = false;
     if (S.tab === "aeroporti" && S.aptSel === icao) renderPanel();
+    if ((S.tab === "volo" || S.tab === "piano") && S.plan && [S.plan.origin, S.plan.dest, S.plan.alternate].indexOf(icao) >= 0) renderPanel();
   }
 
   /* ==================== visore chart con l'aereo sopra ==================== */
@@ -2541,6 +2620,7 @@
     pdf: null, page: null, fileId: "", icao: "", label: "",
     base: 1, zoom: 1, tx: 0, ty: 0, W: 800, H: 600, geo: null, token: 0,
     dpr: 1, pointers: new Map(), pinch: 0, drag: null, raf: 0,
+    rot: 0, bright: 0, draw: false, drawing: false, lastPt: null,
   };
   const cvEl = (id) => document.getElementById(id);
   const cvMerc = (lat) => Math.log(Math.tan(Math.PI / 4 + (Number(lat) * Math.PI) / 360));
@@ -2625,33 +2705,178 @@
     } catch (e) {}
   }
   function cvPlaneSvg() {
-    return '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M32 3c2.2 0 3.6 2.6 3.9 6.6l1.2 13.2 21.6 12.6c1.6.9 2.3 2.2 2.3 3.7v3.4L37 37.6l.9 14.7 7.6 5.4c.9.7 1.4 1.5 1.4 2.6v2.2L32 60.1 17.1 62.5v-2.2c0-1.1.5-1.9 1.4-2.6l7.6-5.4.9-14.7L4 42.5v-3.4c0-1.5.7-2.8 2.3-3.7l21.6-12.6 1.2-13.2C29.4 5.6 29.8 3 32 3z" fill="#ff2fd6" stroke="#ffffff" stroke-width="3.4" stroke-linejoin="round"/></svg>';
+    return '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><path d="M32 3c2.2 0 3.6 2.6 3.9 6.6l1.2 13.2 21.6 12.6c1.6.9 2.3 2.2 2.3 3.7v3.4L37 37.6l.9 14.7 7.6 5.4c.9.7 1.4 1.5 1.4 2.6v2.2L32 60.1 17.1 62.5v-2.2c0-1.1.5-1.9 1.4-2.6l7.6-5.4.9-14.7L4 42.5v-3.4c0-1.5.7-2.8 2.3-3.7l21.6-12.6 1.2-13.2C29.4 5.6 29.8 3 32 3z" fill="#f2c14e" stroke="#10161f" stroke-width="3" stroke-linejoin="round"/></svg>';
   }
   function cvWrapSize() {
     const w = cvEl("cv-wrap");
     return w ? { w: w.clientWidth || 800, h: w.clientHeight || 600 } : { w: 800, h: 600 };
   }
+  function cvCenter() { return { x: (CV.W * CV.base) / 2, y: (CV.H * CV.base) / 2 }; }
+  function cvRotPt(px, py, deg, cx, cy) {
+    if (!deg) return { x: px, y: py };
+    const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+    const dx = px - cx, dy = py - cy;
+    return { x: cx + dx * c - dy * s, y: cy + dx * s + dy * c };
+  }
+  function cvIsSwapped() {
+    const a = (((CV.rot || 0) % 360) + 360) % 360;
+    return a === 90 || a === 270;
+  }
   function cvLayoutBase() {
     const s = cvWrapSize();
-    CV.base = Math.min(s.w / CV.W, s.h / CV.H) * 0.96 || 1;
+    const sw = cvIsSwapped() ? CV.H : CV.W;
+    const sh = cvIsSwapped() ? CV.W : CV.H;
+    CV.base = Math.min(s.w / sw, s.h / sh) * 0.96 || 1;
   }
   function cvApply() {
     const stage = cvEl("cv-stage");
     if (!stage) return;
     stage.style.width = CV.W * CV.base + "px";
     stage.style.height = CV.H * CV.base + "px";
-    stage.style.transform = "translate(" + CV.tx + "px," + CV.ty + "px) scale(" + CV.zoom + ")";
+    const c = cvCenter();
+    stage.style.transform =
+      "translate(" + CV.tx + "px," + CV.ty + "px) scale(" + CV.zoom + ") " +
+      "translate(" + c.x + "px," + c.y + "px) rotate(" + (CV.rot || 0) + "deg) " +
+      "translate(" + -c.x + "px," + -c.y + "px)";
     cvPlacePlane();
   }
   function cvFit() {
     const s = cvWrapSize();
     cvLayoutBase();
     CV.zoom = 1;
-    CV.tx = (s.w - CV.W * CV.base) / 2;
-    CV.ty = (s.h - CV.H * CV.base) / 2;
+    const c = cvCenter();
+    CV.tx = s.w / 2 - c.x;
+    CV.ty = s.h / 2 - c.y;
     cvApply();
     const btn = cvEl("cv-center");
     if (btn) btn.classList.remove("on");
+  }
+  function cvZoomCentered(z) {
+    const s = cvWrapSize(), c = cvCenter();
+    CV.zoom = Math.max(0.3, Math.min(14, z));
+    CV.tx = s.w / 2 - CV.zoom * c.x;
+    CV.ty = s.h / 2 - CV.zoom * c.y;
+    cvApply();
+    cvScheduleRender();
+  }
+  function cvFitWidth() {
+    if (!CV.page) return;
+    const s = cvWrapSize();
+    cvLayoutBase();
+    const bw = (cvIsSwapped() ? CV.H : CV.W) * CV.base;
+    if (bw > 0) cvZoomCentered((s.w * 0.97) / bw);
+  }
+  function cvFitHeight() {
+    if (!CV.page) return;
+    const s = cvWrapSize();
+    cvLayoutBase();
+    const bh = (cvIsSwapped() ? CV.W : CV.H) * CV.base;
+    if (bh > 0) cvZoomCentered((s.h * 0.97) / bh);
+  }
+  function cvRotate(delta) {
+    if (!CV.page) return;
+    const s = cvWrapSize();
+    const c0 = cvCenter();
+    const z = CV.zoom || 1;
+    const ux = (s.w / 2 - CV.tx) / z, uy = (s.h / 2 - CV.ty) / z;
+    const p = cvRotPt(ux, uy, -(CV.rot || 0), c0.x, c0.y);
+    const fx = p.x / Math.max(1, CV.W * CV.base), fy = p.y / Math.max(1, CV.H * CV.base);
+    CV.rot = (((CV.rot || 0) + delta) % 360 + 360) % 360;
+    cvLayoutBase();
+    const c = cvCenter();
+    const p2 = { x: fx * CV.W * CV.base, y: fy * CV.H * CV.base };
+    const r2 = cvRotPt(p2.x, p2.y, CV.rot, c.x, c.y);
+    CV.tx = s.w / 2 - r2.x * z;
+    CV.ty = s.h / 2 - r2.y * z;
+    cvApply();
+    cvScheduleRender();
+    const b = cvEl("cv-center");
+    if (b) b.classList.remove("on");
+  }
+  function cvCycleBright() {
+    CV.bright = ((CV.bright || 0) + 1) % 3;
+    const v = cvEl("viewer");
+    if (v) {
+      v.classList.toggle("dim1", CV.bright === 1);
+      v.classList.toggle("dim2", CV.bright === 2);
+    }
+    const b = cvEl("cv-bright");
+    if (b) b.classList.toggle("on", CV.bright > 0);
+    toast(["Luminosità normale", "Luminosità ridotta", "Luminosità bassa"][CV.bright]);
+  }
+  function cvDrawCtx() {
+    const cv = cvEl("cv-draw-cv"), wrap = cvEl("cv-wrap");
+    if (!cv || !wrap) return null;
+    const w = wrap.clientWidth || 800, h = wrap.clientHeight || 600;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    const ctx = cv.getContext("2d");
+    if (cv.width !== pw || cv.height !== ph) {
+      const old = cv.width > 1 && cv.height > 1 ? cv.toDataURL() : "";
+      cv.width = pw; cv.height = ph;
+      if (old) {
+        const img = new Image();
+        img.onload = () => { try { ctx.drawImage(img, 0, 0, pw, ph); } catch (e) {} };
+        img.src = old;
+      }
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#e5484d";
+    ctx.fillStyle = "#e5484d";
+    ctx.lineWidth = 2.6;
+    return { cv, ctx, dpr };
+  }
+  function cvToggleDraw(force) {
+    CV.draw = force != null ? !!force : !CV.draw;
+    CV.drawing = false; CV.lastPt = null;
+    const btn = cvEl("cv-draw"), cv = cvEl("cv-draw-cv");
+    if (btn) btn.classList.toggle("on", CV.draw);
+    if (cv) {
+      if (CV.draw) { cv.classList.remove("hidden"); cvDrawCtx(); }
+      cv.classList.toggle("on", CV.draw);
+    }
+    if (CV.draw) toast("Disegno attivo: trascina sulla chart per annotare");
+  }
+  function cvClearDraw() {
+    const cv = cvEl("cv-draw-cv");
+    if (!cv) return;
+    const ctx = cv.getContext("2d");
+    try { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height); } catch (e) {}
+  }
+  function cvDrawPoint(e) {
+    const cv = cvEl("cv-draw-cv");
+    const r = cv.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  function cvDrawDown(e) {
+    if (!CV.draw || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const d = cvDrawCtx();
+    if (!d) return;
+    e.preventDefault();
+    try { d.cv.setPointerCapture(e.pointerId); } catch (err) {}
+    CV.drawing = true;
+    CV.lastPt = cvDrawPoint(e);
+    d.ctx.beginPath();
+    d.ctx.arc(CV.lastPt.x, CV.lastPt.y, 1.3, 0, Math.PI * 2);
+    d.ctx.fill();
+  }
+  function cvDrawMove(e) {
+    if (!CV.draw || !CV.drawing || !CV.lastPt) return;
+    const d = cvDrawCtx();
+    if (!d) return;
+    e.preventDefault();
+    const p = cvDrawPoint(e);
+    d.ctx.beginPath();
+    d.ctx.moveTo(CV.lastPt.x, CV.lastPt.y);
+    d.ctx.lineTo(p.x, p.y);
+    d.ctx.stroke();
+    CV.lastPt = p;
+  }
+  function cvDrawUp(e) {
+    if (!CV.drawing) return;
+    CV.drawing = false; CV.lastPt = null;
   }
   function cvZoomAt(factor, cx, cy) {
     const z2 = Math.max(0.6, Math.min(14, CV.zoom * factor));
@@ -2729,8 +2954,8 @@
     }
     track.setAttribute("viewBox", "0 0 " + CV.W + " " + CV.H);
     track.innerHTML = coords.length > 1
-      ? '<polyline points="' + coords.join(" ") + '" stroke="#ffffff" stroke-width="5" stroke-opacity=".85"/>' +
-        '<polyline points="' + coords.join(" ") + '" stroke="#8b3dff" stroke-width="2.4" stroke-opacity=".95"/>'
+      ? '<polyline points="' + coords.join(" ") + '" stroke="#ffffff" stroke-width="4.6" stroke-opacity=".9"/>' +
+        '<polyline points="' + coords.join(" ") + '" stroke="#2f6fc4" stroke-width="2.2" stroke-opacity=".95"/>'
       : "";
     const inside = xy[0] > -0.02 && xy[0] < 1.02 && xy[1] > -0.02 && xy[1] < 1.02;
     if (!inside) {
@@ -2741,13 +2966,15 @@
       return;
     }
     plane.classList.remove("hidden");
-    plane.style.left = CV.tx + xy[0] * W0 * CV.zoom + "px";
-    plane.style.top = CV.ty + xy[1] * H0 * CV.zoom + "px";
+    const cc = cvCenter();
+    const rp = cvRotPt(xy[0] * W0, xy[1] * H0, CV.rot || 0, cc.x, cc.y);
+    plane.style.left = CV.tx + rp.x * CV.zoom + "px";
+    plane.style.top = CV.ty + rp.y * CV.zoom + "px";
     const hdg = Number(last.hdg != null ? last.hdg : f.hdg || 0) || 0;
     const size = Math.max(26, Math.min(54, Math.round(30 + CV.zoom * 5)));
     plane.style.width = size + "px";
     plane.style.height = size + "px";
-    plane.style.transform = "translate(-50%,-50%) rotate(" + hdg + "deg)";
+    plane.style.transform = "translate(-50%,-50%) rotate(" + (hdg + (CV.rot || 0)) + "deg)";
     if (CV.geo.approx) {
       cvFlag("posizione approssimata", "warn");
       cvNote("Aereo mostrato in modo approssimato: questa cartina non ha riferimenti geografici precisi");
@@ -2763,10 +2990,16 @@
     const last = pts[pts.length - 1];
     const xy = cvGeoXY(CV.geo, last.lat, last.lon);
     if (!xy) return;
+    if (xy[0] < -0.02 || xy[0] > 1.02 || xy[1] < -0.02 || xy[1] > 1.02) {
+      toast("L'aereo è fuori da questa cartina: apri una chart che lo comprenda", "err");
+      return;
+    }
     const s = cvWrapSize();
     CV.zoom = Math.max(CV.zoom, 2.4);
-    CV.tx = s.w / 2 - xy[0] * CV.W * CV.base * CV.zoom;
-    CV.ty = s.h / 2 - xy[1] * CV.H * CV.base * CV.zoom;
+    const cc = cvCenter();
+    const rp = cvRotPt(xy[0] * CV.W * CV.base, xy[1] * CV.H * CV.base, CV.rot || 0, cc.x, cc.y);
+    CV.tx = s.w / 2 - rp.x * CV.zoom;
+    CV.ty = s.h / 2 - rp.y * CV.zoom;
     cvApply();
     cvScheduleRender();
     const btn = cvEl("cv-center");
@@ -2968,6 +3201,15 @@
     CV.label = label || "Chart";
     CV.icao = String(icao || "").trim().toUpperCase();
     CV.geo = null; CV.page = null; CV.pdf = null; CV.zoom = 1; CV.tx = 0; CV.ty = 0;
+    CV.rot = 0; CV.bright = 0;
+    v.classList.remove("dim1", "dim2", "tools-collapsed");
+    cvToggleDraw(false);
+    CV.draw = false;
+    const dcv = cvEl("cv-draw-cv");
+    if (dcv) { dcv.classList.add("hidden"); dcv.classList.remove("on"); }
+    cvClearDraw();
+    const cb = cvEl("cv-bright");
+    if (cb) cb.classList.remove("on");
     document.body.classList.add("viewing");
     if (window.innerWidth <= 900) { S.panelHidden = true; const ap = $("#app"); if (ap) ap.classList.add("no-panel"); }
     CV.meta = null;
@@ -2981,7 +3223,7 @@
     const t = cvEl("viewer-t");
     if (t) t.textContent = CV.label;
     const url = apiUrl("/api/chart?pdf=1&file=" + encodeURIComponent(fileId));
-    const open = cvEl("viewer-open");
+    const open = cvEl("viewer-print") || cvEl("viewer-open");
     if (open) open.href = url;
     v.classList.remove("hidden");
     renderChartBar();
@@ -3038,6 +3280,12 @@
     CV.token++;
     CV.barActive = "";
     CV.barScrollFor = "";
+    CV.draw = false; CV.drawing = false; CV.lastPt = null;
+    const dbtn = cvEl("cv-draw");
+    if (dbtn) dbtn.classList.remove("on");
+    const dcv2 = cvEl("cv-draw-cv");
+    if (dcv2) { dcv2.classList.add("hidden"); dcv2.classList.remove("on"); }
+    cvClearDraw();
     cvLoad(false);
     try { if (CV.pdf) CV.pdf.destroy(); } catch (e) {}
     CV.pdf = null; CV.page = null; CV.geo = null;
@@ -3069,6 +3317,7 @@
       cvZoomAt(Math.exp(-e.deltaY * 0.0016), e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
     wrap.addEventListener("pointerdown", (e) => {
+      if (CV.draw) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       try { wrap.setPointerCapture(e.pointerId); } catch (err) {}
       CV.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -3104,9 +3353,18 @@
     wrap.addEventListener("pointerup", end);
     wrap.addEventListener("pointercancel", end);
     wrap.addEventListener("dblclick", (e) => {
+      if (CV.draw) return;
       const r = wrap.getBoundingClientRect();
       cvZoomAt(1.8, e.clientX - r.left, e.clientY - r.top);
     });
+    const dcv = cvEl("cv-draw-cv");
+    if (dcv) {
+      dcv.addEventListener("pointerdown", cvDrawDown);
+      dcv.addEventListener("pointermove", cvDrawMove);
+      dcv.addEventListener("pointerup", cvDrawUp);
+      dcv.addEventListener("pointercancel", cvDrawUp);
+      dcv.addEventListener("contextmenu", (e) => { e.preventDefault(); cvClearDraw(); });
+    }
     window.addEventListener("resize", () => {
       const v = cvEl("viewer");
       if (v && !v.classList.contains("hidden") && CV.page) cvFit();
@@ -3282,7 +3540,7 @@
     const dep = (f && f.dep) || (p && p.origin) || "";
     const arr = (f && f.arr) || (p && p.dest) || "";
     const cs = (f && f.callsign) || (p && p.callsign) || "";
-    if (dep && arr) return esc(dep) + " to " + esc(arr) + (cs ? ' <span style="color:#8fa1bb;font-weight:600">(' + esc(cs) + ")</span>" : "");
+    if (dep && arr) return esc(dep) + " to " + esc(arr) + (cs ? ' <span class="pn-cs">(' + esc(cs) + ")</span>" : "");
     return "Voli";
   }
   function aptIata(icao) {
@@ -3292,8 +3550,20 @@
     const i = S.aptInfo && S.aptInfo[icao];
     return (i && i.iata) || "";
   }
+  function planHasRoute() {
+    return !!(S.plan && S.plan.origin && S.plan.dest);
+  }
   function panelHeadHTML() {
-    if (S.tab === "volo" || S.tab === "logbook" || S.tab === "piano") return pnHead("", flightTitle());
+    if (S.tab === "volo" || S.tab === "logbook" || S.tab === "piano") {
+      const has = planHasRoute();
+      if (!has) return pnHead("", "Voli");
+      const star = '<button class="pn-star' + (S.planStar ? " on" : "") + '" data-plan-star title="Segna come preferito">' + (S.planStar ? "★" : "☆") + "</button>";
+      return '<div class="pn-h pn-h2">' +
+        '<div class="pn-hrow"><button class="pn-link" data-plan-unload title="Rimuovi il piano dalla mappa">Rimuovi</button>' +
+        '<button class="pn-link" data-panel-hide>Nascondi</button></div>' +
+        '<div class="pn-title pn-t2"><span class="pn-tt">' + flightTitle() + "</span>" + star + "</div>" +
+        "</div>";
+    }
     if (S.tab === "aeroporti" || S.tab === "chart") {
       if (S.aptSel) return pnHead('<button class="pn-chip" data-apt-back>‹ Indietro</button>', esc(S.aptSel + (aptIata(S.aptSel) ? " / " + aptIata(S.aptSel) : "")));
       return pnHead("", "Aeroporti");
@@ -3332,6 +3602,9 @@
       if (inp) setTimeout(() => { try { inp.focus(); const vv = inp.value; inp.value = ""; inp.value = vv; } catch (e) {} }, 30);
     }
     if ((S.tab === "aeroporti" || S.tab === "chart") && S.aptSel) ensureAptWx(S.aptSel);
+    if ((S.tab === "volo" || S.tab === "piano") && S.plan) {
+      [S.plan.origin, S.plan.dest, S.plan.alternate].forEach((ic) => { if (ic) ensureAptWx(ic); });
+    }
   }
 
   function tabBody() {
@@ -3579,79 +3852,167 @@
     return h;
   }
 
-  /* ------------------------------ voli -------------------------------- */
-  function flightPlanCard(label, icao, iata, name, labCls, rwy, procLab, proc) {
+  /* ------------------------- voli / piano (OFP) ------------------------ */
+  function planWx(icao) {
+    const wx = icao && S.wx ? S.wx[icao] : null;
+    const met = wx && wx.met ? wx.met : null;
+    return { met, cat: met ? wxCat(met) : "" };
+  }
+  function nvWind(met) {
+    if (!met || met.wspd == null) return "";
+    const spd = Math.round(Number(met.wspd) || 0);
+    const dir = met.wdir != null && met.wdir !== "VRB" ? String(met.wdir).padStart(3, "0") + "° " : "";
+    const gst = met.wgst ? Math.round(Number(met.wgst)) : 0;
+    const arrow = '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+    const warn = spd >= 15 || gst >= 20 ? ' class="warn"' : "";
+    return '<span class="nv-wind"><span' + warn + ">" + arrow + esc(dir + spd + " kt") + "</span>" +
+      (gst ? '<span class="warn">' + arrow + esc("G " + gst + " kt") + "</span>" : "") + "</span>";
+  }
+  function nvAirport(kind, icao, p) {
     if (!icao) return "";
-    const inf = (S.aptInfo && S.aptInfo[icao]) || {};
-    const nm = name || inf.name || (S.apt[icao] && S.apt[icao].name) || "";
-    const city = [inf.city, inf.country].filter(Boolean).join(", ");
-    return '<div class="fp-card"><div class="pn-sec" style="margin:0 0 6px;padding:3px 8px">' + esc(label) + "</div>" +
-      '<div class="fp-top"><div style="min-width:0"><div class="fp-code">' + esc(icao) + (iata ? " / " + esc(iata) : "") + "</div>" +
-      '<div class="fp-name">' + esc(nm) + "</div>" +
-      (city ? '<div class="fp-city">' + esc(city) + "</div>" : "") + "</div>" +
-      '<div class="fp-btns"><button class="fp-b" data-open-apt="' + esc(icao) + '" title="Apri aeroporto">ⓘ</button><button class="fp-b" data-charts="' + esc(icao) + '" title="Chart">▤</button></div></div>' +
-      '<div class="fp-row"><div class="fp-col"><div class="fp-lab b">Pista</div><div class="fp-val fp-rwy">' + esc(rwy || "—") + "</div></div>" +
-      '<div class="fp-col"><div class="fp-lab ' + labCls + '">' + esc(procLab) + '</div><div class="fp-val">' + esc(proc || "—") + "</div></div></div></div>";
+    const info = (S.aptInfo && S.aptInfo[icao]) || {};
+    const w = planWx(icao);
+    const iata = (kind === "origin" ? p.originIata : kind === "dest" ? p.destIata : "") || info.iata || aptIata(icao);
+    const name = (kind === "origin" ? p.originName : kind === "dest" ? p.destName : p.altName) || info.name || (S.apt[icao] && S.apt[icao].name) || "";
+    const city = [info.city, info.country].filter(Boolean).join(", ");
+    const wc = wxCatCls(w.cat || "");
+    const dot = '<span class="nv-wx ' + (wc === "nod" ? "" : wc) + '"><i></i>' + esc(w.cat || "METAR N/D") + "</span>";
+    const acts =
+      '<div class="nv-acts">' +
+      (kind === "alt"
+        ? '<button class="nv-act" data-plan-rm-alt title="Togli l\'alternato">' + ICON_TRASH + "</button>"
+        : '<button class="nv-act" data-plan-swap title="Scambia partenza e arrivo">' + ICON_SWAP + "</button>") +
+      '<button class="nv-act" data-charts="' + esc(icao) + '" title="Chart ' + esc(icao) + '">' + ICON_CHARTS + "</button>" +
+      '<button class="nv-act" data-open-apt="' + esc(icao) + '" title="Info ' + esc(icao) + '">' + ICON_INFO + "</button>" +
+      "</div>";
+    return '<div class="nv-apt"><div class="nv-apt-main">' +
+      '<div class="nv-code">' + esc(icao) + (iata ? " <small>/ " + esc(iata) + "</small>" : "") + "</div>" +
+      dot +
+      (name ? '<div class="nv-name">' + esc(name) + "</div>" : "") +
+      (city ? '<div class="nv-city">' + esc(city) + "</div>" : "") +
+      "</div>" + acts + "</div>";
+  }
+  function nvRowBar(ac) { return '<span class="nv-bar" style="background:' + ac + '"></span>'; }
+  function nvRwyRow(label, rwy, icao, kind) {
+    if (!rwy) return "";
+    const met = planWx(icao).met;
+    return '<div class="nv-row" style="--ac:#2a9dc4">' + nvRowBar("#2a9dc4") +
+      '<div class="nv-row-main"><div class="nv-lab">' + esc(label) + '</div><div class="nv-val">' + esc(rwyName(rwy)) + nvWind(met) + "</div></div>" +
+      '<div class="nv-row-acts"><button class="nv-act" data-plan-flip-rwy="' + kind + '" title="Cambia testata pista">' + ICON_SWAP + "</button>" +
+      '<button class="nv-act" data-charts="' + esc(icao) + '" title="Chart ' + esc(icao) + '">' + ICON_DOTS + "</button></div></div>";
+  }
+  function nvProcRow(label, color, val, trans, icao) {
+    return '<div class="nv-row" style="--ac:' + color + '">' + nvRowBar(color) +
+      '<div class="nv-row-cols"><div><div class="nv-lab">' + esc(label) + '</div><div class="nv-val">' + esc(val || "—") + "</div></div>" +
+      '<div><div class="nv-lab t">Transition</div><div class="nv-val sm">' + esc(trans || "—") + "</div></div></div>" +
+      '<div class="nv-row-acts"><button class="nv-act" data-sb-refresh title="Rileggi il piano SimBrief">' + ICON_SWAP + "</button>" +
+      '<button class="nv-act" data-charts="' + esc(icao) + '" title="Chart ' + esc(icao) + '">' + ICON_DOTS + "</button></div></div>";
+  }
+  function simbriefOfpUrl(p) {
+    if (p && p.ofpUrl) return p.ofpUrl;
+    const u = (S.settings && S.settings.simbrief) || "";
+    return u ? "https://www.simbrief.com/ofp/flightplans/PDF.php?username=" + encodeURIComponent(u) : "https://www.simbrief.com/";
+  }
+  function liveFlightBlock(f) {
+    const pr = progressOf(f);
+    return '<div class="nv-view nv-live">' +
+      '<div class="nv-sec">Volo in diretta<span class="sp"></span><span class="pill live">live</span></div>' +
+      '<div class="nv-apt"><div class="nv-apt-main"><div class="nv-code">' + esc(f.dep || "????") + ' <small>to</small> ' + esc(f.arr || "????") + "</div>" +
+      '<div class="nv-name">' + esc(f.callsign || "—") + (srcName(f) ? ' <span class="pill src">' + esc(srcName(f)) + "</span>" : "") + "</div>" +
+      '<div class="nv-city">' + esc(((f.aircraft || "") + " " + (f.reg || "")).trim()) + "</div></div>" +
+      '<div class="nv-acts"><button class="nv-act" data-follow title="Segui il tuo aereo">' + (S.follow ? "◉" : "◎") + '</button><button class="nv-act" data-refresh-live title="Aggiorna">↻</button></div></div>' +
+      '<div class="nv-pianobox"><div class="ph wide" id="own-photo"><div class="ph-load">foto…</div></div>' +
+      '<div class="prog"><i id="v-prog" style="width:' + pr.pct.toFixed(1) + '%"></i></div>' +
+      '<div class="prog-lbl"><span id="v-done">' + Math.round(pr.done) + ' NM fatti</span><span id="v-left">' + esc(pr.left) + "</span></div>" +
+      '<div class="eta">' +
+      '<div class="eta-b"><b id="v-eta">' + esc(fmtDur(pr.eteSec)) + '</b><span>Arrivo tra</span></div>' +
+      '<div class="eta-b"><b id="v-eta-clock">' + esc(fmtUTC(pr.etaAt)) + '</b><span>Ora prevista</span></div>' +
+      '<div class="eta-b"><b id="v-elapsed">' + esc(fmtDur(pr.elapsed)) + '</b><span>In volo</span></div></div>' +
+      '<div class="small eta-note" id="v-eta-note">' + etaNote(pr) + "</div>" +
+      '<div class="statgrid" style="margin-top:8px">' +
+      '<div class="stat"><b id="v-alt">' + num(f.alt) + '</b><span>Altitudine ft</span></div>' +
+      '<div class="stat"><b id="v-gs">' + num(f.gs) + '</b><span>Velocità kt</span></div>' +
+      '<div class="stat"><b id="v-hdg">' + num(f.hdg) + '</b><span>Rotta</span></div>' +
+      '<div class="stat"><b id="v-vs">—</b><span>V/S fpm</span></div>' +
+      '<div class="stat"><b id="v-dist">' + Math.round(f.distance || 0) + '</b><span>NM percorsi</span></div>' +
+      '<div class="stat"><b id="v-time">' + fmtDur((f.last_at || 0) - (f.started_at || 0)) + '</b><span>Tempo volo</span></div>' +
+      "</div>" +
+      '<div class="row" style="margin-top:8px"><button class="btn sm" data-charts="' + esc(f.dep || "") + '" style="flex:1">Chart ' + esc(f.dep || "EP") + '</button><button class="btn sm" data-charts="' + esc(f.arr || "") + '" style="flex:1">Chart ' + esc(f.arr || "AR") + "</button></div></div></div>";
+  }
+  function planOFPHTML(p) {
+    const origin = p.origin, dest = p.dest;
+    const alt = p.alternate || "";
+    let h = '<div class="nv-view">';
+    h += '<a class="nv-ofp" href="' + esc(simbriefOfpUrl(p)) + '" target="_blank" rel="noopener">View SimBrief OFP</a>';
+    /* Origin */
+    h += '<div class="nv-sec">Origin</div>' + nvAirport("origin", origin, p);
+    const sidTrans = p.sidTrans || p.depTrans || p.transition || "";
+    h += '<div class="nv-rows">';
+    h += nvRwyRow("Runway", p.depRwy, origin, "dep");
+    h += nvProcRow("Departure", "#d946a8", p.sid || "—", sidTrans, origin);
+    h += "</div>";
+    /* Destination */
+    h += '<div class="nv-sec">Destination</div>' + nvAirport("dest", dest, p);
+    h += '<div class="nv-autorow"><button class="nv-auto" data-sb-refresh title="Ricalcola il piano da SimBrief">' + ICON_AUTOROUTE + "Autoroute</button></div>";
+    const starTrans = p.starTrans || p.arrTrans || p.transition || "";
+    const appVal = planApproachText(p);
+    const appTrans = p.appTrans || p.approachTrans || p.transition || "";
+    h += '<div class="nv-rows">';
+    h += nvRwyRow("Runway", p.arrRwy, dest, "arr");
+    h += nvProcRow("Arrival", "#5fd38d", p.star || "—", starTrans, dest);
+    if (appVal) h += nvProcRow("Approach", "#e98a4a", appVal, appTrans, dest);
+    h += "</div>";
+    /* Alternates */
+    h += '<div class="nv-sec">Alternates</div>';
+    if (alt) h += nvAirport("alt", alt, p);
+    else h += '<div class="nv-apt nv-noalt">Nessun aeroporto alternato</div>';
+    if (S.altAdd) {
+      h += '<div class="nv-altedit"><input id="alt-icao" placeholder="ICAO (es. LIRF)" maxlength="5" autocomplete="off" spellcheck="false">' +
+        '<button class="btn sm primary" data-alt-save>OK</button><button class="btn sm" data-alt-cancel>✕</button></div>';
+    }
+    h += '<button class="nv-addalt" data-add-alt>Add Alternate</button>';
+    /* Riepilogo */
+    h += '<div class="nv-sec">Riepilogo</div><div class="nv-sum">' +
+      '<div><span>Distanza</span><b>' + (p.distanceNm ? num(p.distanceNm) + " NM" : "—") + "</b></div>" +
+      '<div><span>Quota</span><b>' + (p.cruiseAlt ? num(p.cruiseAlt) + " ft" : "—") + "</b></div>" +
+      '<div><span>Tempo</span><b>' + esc(p.blockTime || "—") + "</b></div>" +
+      '<div><span>Aeromobile</span><b>' + esc(((p.aircraftType || "") + " " + (p.reg || "")).trim() || "—") + "</b></div></div>";
+    if (p.route) h += '<div class="nv-routebox"><div class="nv-route-h">Rotta</div><div class="nv-route">' + esc(p.route) + "</div></div>";
+    h += '<div class="nv-actionsrow"><button class="nv-auto" data-plan-fit title="Inquadra la rotta sulla mappa">Inquadra rotta</button>' +
+      '<button class="nv-auto" data-sb-refresh title="Rileggi il piano SimBrief">↻ Aggiorna</button></div>';
+    h += "</div>";
+    return h;
   }
 
   function tabVolo() {
     const vt = S.tab === "logbook" ? "log" : (S.voloTab || "generale");
+    const p = S.plan, f = S.live.flight;
     let h = '<div class="seg">' +
       [["generale", "Generale"], ["piano", "SimBrief"], ["log", "Logbook"]].map(([k, l]) => '<button data-volo-tab="' + k + '" class="' + (vt === k ? "on" : "") + '">' + l + "</button>").join("") + "</div>";
     if (vt === "piano") return h + tabPiano();
     if (vt === "log") return h + tabLogbook();
+    if (p && p.origin && p.dest) {
+      h += planOFPHTML(p);
+      if (f) h += liveFlightBlock(f);
+      if (!S.user) h += '<div class="nv-view nv-loginhint"><button class="nv-auto" data-login>Accedi per sincronizzare il piano</button></div>';
+      return h + '<div class="nv-tracker">' + cardTracker() + "</div>";
+    }
     if (!S.user) {
-      h += '<div class="empty-ico"><svg viewBox="0 0 64 64" style="fill:currentColor;stroke:none"><path d="M32 3c2.2 0 3.6 2.6 3.9 6.6l1.2 13.2 21.6 12.6c1.6.9 2.3 2.2 2.3 3.7v3.4L37 37.6l.9 14.7 7.6 5.4c.9.7 1.4 1.5 1.4 2.6v2.2L32 60.1 17.1 62.5v-2.2c0-1.1.5-1.9 1.4-2.6l7.6-5.4.9-14.7L4 42.5v-3.4c0-1.5.7-2.8 2.3-3.7l21.6-12.6 1.2-13.2C29.4 5.6 29.8 3 32 3z"/></svg></div>' +
-        '<div class="empty-t">Nessun volo in diretta</div>' +
-        '<div class="empty-s">Accedi per vedere il tuo aereo MSFS, il piano SimBrief e il logbook. Mappa, traffico e meteo restano liberi.</div>' +
-        '<button class="btn primary full" data-login style="max-width:220px;margin:10px auto 4px">Accedi</button>' + cardTracker();
-      return h;
+      return h + '<div class="nv-empty"><div class="e-ico"><svg viewBox="0 0 64 64"><path d="M32 3c2.2 0 3.6 2.6 3.9 6.6l1.2 13.2 21.6 12.6c1.6.9 2.3 2.2 2.3 3.7v3.4L37 37.6l.9 14.7 7.6 5.4c.9.7 1.4 1.5 1.4 2.6v2.2L32 60.1 17.1 62.5v-2.2c0-1.1.5-1.9 1.4-2.6l7.6-5.4.9-14.7L4 42.5v-3.4c0-1.5.7-2.8 2.3-3.7l21.6-12.6 1.2-13.2C29.4 5.6 29.8 3 32 3z"/></svg></div>' +
+        '<div class="e-t">Nessun piano di volo</div>' +
+        '<div class="e-s">Accedi per vedere il tuo aereo MSFS, caricare il piano SimBrief e il logbook. Mappa, traffico e meteo restano liberi.</div>' +
+        '<button class="btn primary full" data-login style="max-width:220px;margin:0 auto 10px">Accedi</button></div>' + cardTracker();
     }
-    const f = S.live.flight, p = S.plan;
-    if (f) {
-      const pr = progressOf(f);
-      h += '<div class="pn-sec">Volo in diretta<span class="sp"></span><span class="pill live">live</span></div>';
-      h += '<div class="fp-card"><div class="fp-top"><div style="min-width:0"><div class="fp-code">' + esc(f.dep || "????") + ' <small>to</small> ' + esc(f.arr || "????") + "</div>" +
-        '<div class="fp-name">' + esc(f.callsign || "—") + (srcName(f) ? ' <span class="pill src">' + esc(srcName(f)) + "</span>" : "") + "</div>" +
-        '<div class="fp-city">' + esc(((f.aircraft || "") + " " + (f.reg || "")).trim()) + "</div></div>" +
-        '<div class="fp-btns"><button class="fp-b" data-follow title="Segui il tuo aereo">' + (S.follow ? "◉" : "◎") + '</button><button class="fp-b" data-refresh-live title="Aggiorna">↻</button></div></div>' +
-        '<div class="ph wide" id="own-photo"><div class="ph-load">foto…</div></div>' +
-        '<div class="prog"><i id="v-prog" style="width:' + pr.pct.toFixed(1) + '%"></i></div>' +
-        '<div class="prog-lbl"><span id="v-done">' + Math.round(pr.done) + ' NM fatti</span><span id="v-left">' + esc(pr.left) + "</span></div>" +
-        '<div class="eta">' +
-        '<div class="eta-b"><b id="v-eta">' + esc(fmtDur(pr.eteSec)) + '</b><span>Arrivo tra</span></div>' +
-        '<div class="eta-b"><b id="v-eta-clock">' + esc(fmtUTC(pr.etaAt)) + '</b><span>Ora prevista</span></div>' +
-        '<div class="eta-b"><b id="v-elapsed">' + esc(fmtDur(pr.elapsed)) + '</b><span>In volo</span></div></div>' +
-        '<div class="small eta-note" id="v-eta-note">' + etaNote(pr) + "</div>" +
-        '<div class="statgrid" style="margin-top:8px">' +
-        '<div class="stat"><b id="v-alt">' + num(f.alt) + '</b><span>Altitudine ft</span></div>' +
-        '<div class="stat"><b id="v-gs">' + num(f.gs) + '</b><span>Velocità kt</span></div>' +
-        '<div class="stat"><b id="v-hdg">' + num(f.hdg) + '</b><span>Rotta</span></div>' +
-        '<div class="stat"><b id="v-vs">—</b><span>V/S fpm</span></div>' +
-        '<div class="stat"><b id="v-dist">' + Math.round(f.distance || 0) + '</b><span>NM percorsi</span></div>' +
-        '<div class="stat"><b id="v-time">' + fmtDur((f.last_at || 0) - (f.started_at || 0)) + '</b><span>Tempo volo</span></div>' +
-        "</div>" +
-        '<div class="row" style="margin-top:8px"><button class="btn sm" data-charts="' + esc(f.dep || "") + '" style="flex:1">Chart ' + esc(f.dep || "EP") + '</button><button class="btn sm" data-charts="' + esc(f.arr || "") + '" style="flex:1">Chart ' + esc(f.arr || "AR") + "</button></div></div>";
-    }
-    if (p) {
-      h += '<div class="pn-sec">Piano SimBrief<span class="sp"></span><button class="pn-chip" data-sb-refresh title="Rileggi il piano">↻ Aggiorna</button></div>';
-      h += flightPlanCard("Origine", p.origin, p.originIata || aptIata(p.origin), p.originName, "b", p.depRwy, "Partenza", p.sid || "—");
-      h += flightPlanCard("Destinazione", p.dest, p.destIata || aptIata(p.dest), p.destName, "g", p.arrRwy, "Arrivo", p.star || "—");
-      h += '<div class="pn-note">' + num(p.distanceNm) + " NM · quota " + num(p.cruiseAlt) + " ft · " + esc(p.blockTime || "—") + (p.alternate ? " · alternato " + esc(p.alternate) : "") + "</div>";
-      h += '<div class="row wrap"><button class="btn sm" data-plan-fit>Inquadra rotta</button><a class="btn sm" href="' + esc(p.ofpUrl || "#") + '" target="_blank" rel="noopener">OFP SimBrief ↗</a></div>';
-      if (p.route) h += '<div class="raw route">' + esc(p.route) + "</div>";
-    } else {
-      h += '<div class="card"><div class="card-h"><h3>Piano SimBrief</h3></div>' +
-        '<div class="small" style="margin-bottom:6px">Scrivi lo username SimBrief e carica il piano: rotta, piste e chart del volo compaiono sulla mappa.</div>' +
-        '<input id="sb-user" placeholder="username SimBrief (es. federico)" value="' + esc(S.settings.simbrief || "") + '">' +
-        '<div style="height:8px"></div><button class="btn primary full" data-sb-load>Carica piano</button></div>';
-    }
-    if (!f) {
-      h += '<div class="card flat"><div class="card-h"><h3>Volo in diretta</h3><div class="sp"></div><span class="pill">in attesa</span></div>' +
-        '<div class="empty">Nessun volo attivo. Avvia <b>tracker Fede.exe</b> sul PC con MSFS oppure apri <b>ElevateX</b> / <b>Volanta</b> (collegati in Setup): appena parte il volo compare qui.</div>' +
-        '<button class="btn sm" data-refresh-live>Aggiorna ora</button></div>';
-    }
-    return h + cardTracker();
+    /* loggato ma senza piano */
+    h += '<div class="nv-view"><div class="nv-sec">Piano SimBrief</div><div class="nv-pianobox">' +
+      '<div class="small" style="margin-bottom:6px">Scrivi lo username SimBrief e carica il piano: rotta, piste e chart del volo compaiono sulla mappa.</div>' +
+      '<input id="sb-user" placeholder="username SimBrief (es. federico)" value="' + esc((S.settings && S.settings.simbrief) || "") + '">' +
+      '<div style="height:8px"></div><button class="btn primary full" data-sb-load>Carica piano</button></div></div>';
+    if (f) h += liveFlightBlock(f);
+    else h += '<div class="nv-view"><div class="nv-sec">Volo in diretta<span class="sp"></span><span class="pill">in attesa</span></div><div class="nv-pianobox">' +
+      '<div class="empty">Nessun volo attivo. Avvia <b>tracker Fede.exe</b> sul PC con MSFS oppure apri <b>ElevateX</b> / <b>Volanta</b> (collegati in Setup): appena parte il volo compare qui.</div>' +
+      '<button class="btn sm" data-refresh-live>Aggiorna ora</button></div></div>';
+    return h + '<div class="nv-tracker">' + cardTracker() + "</div>";
   }
 
   function cardTracker() {
@@ -4280,6 +4641,7 @@
     updateTopbar();
   }
   function updateTopbar() {
+    if (document.body) document.body.classList.toggle("has-live", !!(S.live && S.live.flight));
     const chip = $("#chip-net");
     if (!chip) return;
     if (S.live.flight) {
@@ -4482,6 +4844,18 @@
     if (pick("#cv-zin")) return cvZoomCenter(1.4);
     if (pick("#cv-zout")) return cvZoomCenter(1 / 1.4);
     if (pick("#cv-fit")) return cvFit();
+    if (pick("#cv-fitw")) return cvFitWidth();
+    if (pick("#cv-fith")) return cvFitHeight();
+    if (pick("#cv-rotl")) return cvRotate(-90);
+    if (pick("#cv-rotr")) return cvRotate(90);
+    if (pick("#cv-bright")) return cvCycleBright();
+    if (pick("#cv-draw")) return cvToggleDraw();
+    if (pick("#cv-layers")) return toggleChartBar();
+    if (pick("#viewer-collapse")) {
+      const v = cvEl("viewer");
+      if (v) v.classList.toggle("tools-collapsed");
+      return;
+    }
     const mt = pick("[data-metar]");
     if (mt) return openMeteo(mt.dataset.metar);
     const fl = pick("[data-flight]");
@@ -4524,6 +4898,34 @@
     if (pick("[data-sb-refresh]")) return refreshPlan();
     if (pick("[data-sb-load]")) return loadPlan();
     if (pick("[data-plan-fit]")) return fitPlan();
+    if (pick("[data-plan-unload]")) return unloadPlan();
+    if (pick("[data-plan-star]")) {
+      S.planStar = !S.planStar;
+      try { localStorage.setItem("jv_plan_star", S.planStar ? "1" : "0"); } catch (err) {}
+      renderPanel();
+      return;
+    }
+    if (pick("[data-plan-swap]")) return swapPlan();
+    if (pick("[data-plan-rm-alt]")) {
+      if (S.plan) { S.plan.alternate = ""; savePlanLocal(); renderPanel(); drawPlan(); }
+      return;
+    }
+    if (pick("[data-add-alt]")) {
+      S.altAdd = true; renderPanel();
+      setTimeout(() => { const i = $("#alt-icao"); if (i) i.focus(); }, 30);
+      return;
+    }
+    if (pick("[data-alt-save]")) return planAddAltSave();
+    if (pick("[data-alt-cancel]")) { S.altAdd = false; renderPanel(); return; }
+    const pfr = pick("[data-plan-flip-rwy]");
+    if (pfr) {
+      if (!S.plan) return;
+      const k = pfr.dataset.planFlipRwy;
+      if (k === "dep") S.plan.depRwy = flipRwy(S.plan.depRwy);
+      else S.plan.arrRwy = flipRwy(S.plan.arrRwy);
+      savePlanLocal(); drawPlan(); renderPanel();
+      return;
+    }
     if (pick("[data-conn-elevatex]")) return startElevatex();
     if (pick("[data-conn-cancel]")) { stopElevatexPolling(); S.elevLink = null; S.connBusy = false; S.connMsg = ""; renderConn(); return; }
     if (pick("[data-conn-volanta]")) return connectVolanta();
@@ -4608,6 +5010,8 @@
         if (S.omniItems.length) $("[data-omni='0']").click();
       } else if (e.target.id === "metar-icao") {
         openMeteo(e.target.value);
+      } else if (e.target.id === "alt-icao") {
+        planAddAltSave();
       } else if (e.target.id === "search-q") {
         const v = e.target.value.trim();
         if (S.searchRes && S.searchRes.length) {
